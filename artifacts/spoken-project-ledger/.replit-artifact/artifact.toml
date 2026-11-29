@@ -1,0 +1,28 @@
+kind = "web"
+previewPath = "/"
+title = "项目簿"
+description = "一个个人项目与进展记录应用，支持项目、任务、日历、待确认事项、成果文件和可追溯操作历史。"
+version = "1.0.0"
+id = "artifacts/spoken-project-ledger"
+router = "path"
+
+[[services]]
+name = "web"
+paths = [ "/" ]
+localPort = 22537
+
+[services.development]
+run = "pnpm --filter @workspace/spoken-project-ledger run dev"
+
+[services.production]
+build = [ "pnpm", "--filter", "@workspace/spoken-project-ledger", "run", "build" ]
+serve = "static"
+publicDir = "artifacts/spoken-project-ledger/dist/public"
+
+[[services.production.rewrites]]
+from = "/*"
+to = "/index.html"
+
+[services.env]
+PORT = "22537"
+BASE_PATH = "/"

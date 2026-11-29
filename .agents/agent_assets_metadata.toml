@@ -1,0 +1,30 @@
+uploads = []
+generated = []
+
+[[outputs]]
+id = "aCW3oVR20jC2gBSHwh7ak"
+uri = "file://.local/exports/project-ledger-public-source.zip"
+type = "unspecified"
+title = "项目簿脱敏源码审查包"
+description = "已有的私密源码 ZIP，供独立检查；未重新打包或公开。"
+logical_id = "3fe439c6-8a7d-4a21-832d-cc29418188c0"
+content_hash = "sha256:030f49e4e379e324672289a1752dc994348ad7d99a0c01e6e89a927bc27d1f29"
+size = 363552
+mtime_ms = 1794420408931
+storage_uri = "gcs://replit-rams-assets-sisko/rams/assets/repl:ee66a802-9126-4f39-a70c-202e4720fdae/3fe439c6-8a7d-4a21-832d-cc29418188c0/b6a95c98-2430-4a19-b1c7-2275eb88c2bf"
+storage_version_token = "1794455283125476"
+content_type = "application/octet-stream"
+
+[[outputs]]
+id = "IcqLkEeuL6PF6DVBG-d8t"
+uri = "file://generated-artifacts/mcp-oauth-source-review.zip"
+type = "unspecified"
+title = "MCP OAuth private source review bundle"
+description = "Private ZIP containing the implementation, synthetic tests, locked workspace dependencies, Replit configuration, and a disabled-by-default environment sample."
+logical_id = "fd2fb9d0-bd79-48da-b399-3df93cd2bc77"
+content_hash = "sha256:14f236cc07542eb295f393318c6de347f444fbcff46f4216afaa6b329557b9b6"
+size = 477439
+mtime_ms = 1794544662942
+storage_uri = "gcs://replit-rams-assets-sisko/rams/assets/repl:ee66a802-9126-4f39-a70c-202e4720fdae/fd2fb9d0-bd79-48da-b399-3df93cd2bc77/818e56e9-56d5-46ff-974d-4cf7be4343e2"
+storage_version_token = "1794544711453593"
+content_type = "application/octet-stream"

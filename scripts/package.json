@@ -1,0 +1,17 @@
+{
+  "name": "@workspace/scripts",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "hello": "tsx ./src/hello.ts",
+    "export-attachments": "node ./src/export-attachments.ts",
+    "test:export": "tsx --test ./src/export-attachments.test.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "devDependencies": {
+    "@google-cloud/storage": "^8.4.0",
+    "@types/node": "catalog:",
+    "tsx": "catalog:"
+  }
+}

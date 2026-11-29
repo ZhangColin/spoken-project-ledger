@@ -1,0 +1,2 @@
+- [Replit data boundary](replit-data-boundary.md) — import only the user's authenticated private export; keep original D1 separate and redact only after full import.
+- [Clerk ledger sharing boundary](mcp-oauth-boundary.md) — keep the authenticated Clerk actor distinct from the ledger owner; sharing must use explicit, revocable grants.

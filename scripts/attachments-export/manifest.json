@@ -1,0 +1,98 @@
+[
+  {
+    "group": "private",
+    "relPath": "account-files/68eaf27b-63ec-4396-8d9f-288419e1052f/00562e34-8301-4e5d-ac43-b5d61836ec9e",
+    "contentType": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "customMetadata": {
+      "custom:aclPolicy": "{\"owner\":\"user_3LxxGjYxbQkSACc2o9nppz3WI8z\",\"visibility\":\"private\"}"
+    }
+  },
+  {
+    "group": "private",
+    "relPath": "account-files/68eaf27b-63ec-4396-8d9f-288419e1052f/00ed50b0-cc55-4a1d-a27a-ad3c6dab516a",
+    "contentType": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "customMetadata": {
+      "custom:aclPolicy": "{\"owner\":\"user_3LxxGjYxbQkSACc2o9nppz3WI8z\",\"visibility\":\"private\"}"
+    }
+  },
+  {
+    "group": "private",
+    "relPath": "account-files/68eaf27b-63ec-4396-8d9f-288419e1052f/21b7a4f5-a36b-458e-92a6-0643e7cda92e",
+    "contentType": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "customMetadata": {
+      "custom:aclPolicy": "{\"owner\":\"user_3LxxGjYxbQkSACc2o9nppz3WI8z\",\"visibility\":\"private\"}"
+    }
+  },
+  {
+    "group": "private",
+    "relPath": "account-files/68eaf27b-63ec-4396-8d9f-288419e1052f/25c8886c-729f-431e-a799-5d01690bd5f3",
+    "contentType": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "customMetadata": {
+      "custom:aclPolicy": "{\"owner\":\"user_3LxxGjYxbQkSACc2o9nppz3WI8z\",\"visibility\":\"private\"}"
+    }
+  },
+  {
+    "group": "private",
+    "relPath": "account-files/68eaf27b-63ec-4396-8d9f-288419e1052f/2d866deb-5ed2-494f-80cb-55d1163cb983",
+    "contentType": "application/pdf",
+    "customMetadata": {
+      "custom:aclPolicy": "{\"owner\":\"user_3LxxGjYxbQkSACc2o9nppz3WI8z\",\"visibility\":\"private\"}"
+    }
+  },
+  {
+    "group": "private",
+    "relPath": "account-files/68eaf27b-63ec-4396-8d9f-288419e1052f/473777aa-8c15-420a-b005-ead100dca5f0",
+    "contentType": "text/html",
+    "customMetadata": {
+      "custom:aclPolicy": "{\"owner\":\"user_3LxxGjYxbQkSACc2o9nppz3WI8z\",\"visibility\":\"private\"}"
+    }
+  },
+  {
+    "group": "private",
+    "relPath": "account-files/68eaf27b-63ec-4396-8d9f-288419e1052f/5abab533-e1ec-4ed8-a7e0-5975bff73ded",
+    "contentType": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "customMetadata": {
+      "custom:aclPolicy": "{\"owner\":\"user_3LxxGjYxbQkSACc2o9nppz3WI8z\",\"visibility\":\"private\"}"
+    }
+  },
+  {
+    "group": "private",
+    "relPath": "account-files/68eaf27b-63ec-4396-8d9f-288419e1052f/8ac8b153-e90c-48aa-9e53-712e57d87063",
+    "contentType": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "customMetadata": {
+      "custom:aclPolicy": "{\"owner\":\"user_3LxxGjYxbQkSACc2o9nppz3WI8z\",\"visibility\":\"private\"}"
+    }
+  },
+  {
+    "group": "private",
+    "relPath": "account-files/68eaf27b-63ec-4396-8d9f-288419e1052f/c964794a-cf98-4e9f-be68-bbe2341dd64a",
+    "contentType": "text/plain",
+    "customMetadata": {
+      "custom:aclPolicy": "{\"owner\":\"user_3LxxGjYxbQkSACc2o9nppz3WI8z\",\"visibility\":\"private\"}"
+    }
+  },
+  {
+    "group": "private",
+    "relPath": "account-files/68eaf27b-63ec-4396-8d9f-288419e1052f/caa6f190-bd66-46f6-b8dc-9a1d571a1483",
+    "contentType": "text/markdown",
+    "customMetadata": {
+      "custom:aclPolicy": "{\"owner\":\"user_3LxxGjYxbQkSACc2o9nppz3WI8z\",\"visibility\":\"private\"}"
+    }
+  },
+  {
+    "group": "private",
+    "relPath": "account-files/68eaf27b-63ec-4396-8d9f-288419e1052f/fb54dfa8-ddc5-4f15-a2fb-6d96ab75d25e",
+    "contentType": "image/jpeg",
+    "customMetadata": {
+      "custom:aclPolicy": "{\"owner\":\"user_3LxxGjYxbQkSACc2o9nppz3WI8z\",\"visibility\":\"private\"}"
+    }
+  },
+  {
+    "group": "private",
+    "relPath": "uploads/5d86bd11-e39b-49c7-8efb-4a1cb0bbfc97",
+    "contentType": "image/jpeg",
+    "customMetadata": {
+      "custom:aclPolicy": "{\"owner\":\"user_3LxxGjYxbQkSACc2o9nppz3WI8z\",\"visibility\":\"private\"}"
+    }
+  }
+]

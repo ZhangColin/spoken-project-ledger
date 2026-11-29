@@ -1,0 +1,1420 @@
+openapi: 3.1.0
+info:
+  # Do not change the title, if the title changes, the import paths will be broken
+  title: Api
+  version: 0.1.0
+  description: API for the private spoken project ledger.
+servers:
+  - url: /api
+    description: Base API path
+security:
+  - appSession: []
+tags:
+  - name: auth
+    description: Single-owner username and password login
+  - name: health
+    description: Health operations
+  - name: ledger
+    description: Private, user-scoped ledger operations
+  - name: intake
+    description: Image intake and private image retrieval
+  - name: Storage
+    description: Private object storage
+  - name: account-import
+    description: Authenticated, private account backup migration
+  - name: ledger-sharing
+    description: Owner-authorized, revocable access to project/task data
+  - name: voice
+    description: Private voice-to-task drafting with user-supplied compatible-provider credentials
+paths:
+  /auth/login:
+    post:
+      operationId: loginToLedger
+      tags: [auth]
+      security: []
+      summary: Create a private single-owner session
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AuthLoginInput"
+      responses:
+        "200":
+          description: Authenticated; session token is only set in a secure HttpOnly cookie
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthSession"
+        "400":
+          description: Invalid login request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "429":
+          description: Too many failed login attempts
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "503":
+          description: Login configuration or owner mapping is incomplete
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /auth/session:
+    get:
+      operationId: getLedgerLoginSession
+      tags: [auth]
+      summary: Check the current login session
+      responses:
+        "200":
+          description: Session is authenticated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthSession"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /auth/logout:
+    post:
+      operationId: logoutOfLedger
+      tags: [auth]
+      summary: Revoke the current login session
+      responses:
+        "204":
+          description: Session revoked and cookie cleared
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /healthz:
+    get:
+      operationId: healthCheck
+      tags: [health]
+      summary: Health check
+      description: Returns server health status
+      responses:
+        "200":
+          description: Healthy
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthStatus"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /state:
+    get:
+      operationId: getLedgerState
+      tags: [ledger]
+      summary: Read the current user's ledger
+      responses:
+        "200":
+          description: Current ledger state and account scope
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/JsonObject"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /initialize:
+    post:
+      operationId: initializeLedger
+      tags: [ledger]
+      summary: Create an empty ledger for the signed-in user
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/JsonObject"
+      responses:
+        "200":
+          description: Initialized or already initialized
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/JsonObject"
+  /preview:
+    post:
+      operationId: previewLedgerChanges
+      tags: [ledger]
+      summary: Preview spoken progress without saving
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/JsonObject"
+      responses:
+        "200":
+          description: Proposed changes and questions
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/JsonObject"
+  /operations:
+    get:
+      operationId: listLedgerOperations
+      tags: [ledger]
+      summary: List recent operation receipts
+      responses:
+        "200":
+          description: Recent user-scoped receipts
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/JsonObject"
+    post:
+      operationId: commitLedgerOperation
+      tags: [ledger]
+      summary: Commit an operation with idempotency and revision checks
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/JsonObject"
+      responses:
+        "200":
+          description: Saved operation receipt
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/JsonObject"
+  /operations/{operationId}:
+    get:
+      operationId: getLedgerOperation
+      tags: [ledger]
+      summary: Verify a saved operation by its ID
+      parameters:
+        - name: operationId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Verified receipt
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/JsonObject"
+        "404":
+          description: Operation not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /undo:
+    post:
+      operationId: undoLedgerOperation
+      tags: [ledger]
+      summary: Safely reverse the latest operation
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/JsonObject"
+      responses:
+        "200":
+          description: Reversal receipt
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/JsonObject"
+  /calendar:
+    get:
+      operationId: getLedgerCalendar
+      tags: [ledger]
+      summary: Read the ledger calendar
+      responses:
+        "200":
+          description: Calendar data with registration sources
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/JsonObject"
+  /export:
+    get:
+      operationId: exportLedger
+      tags: [ledger]
+      summary: Export the signed-in user's ledger
+      responses:
+        "200":
+          description: Ledger and operation history
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/JsonObject"
+  /account-backup:
+    get:
+      operationId: downloadAccountBackup
+      tags: [ledger]
+      summary: Download a private account backup
+      responses:
+        "200":
+          description: Account-scoped backup file
+          content:
+            application/zip:
+              schema:
+                type: string
+                format: binary
+  /ledger-shares:
+    get:
+      operationId: listOwnedLedgerShares
+      tags: [ledger-sharing]
+      summary: List shares created by the signed-in ledger owner
+      responses:
+        "200":
+          description: Owner-managed shares, including revoked entries
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OwnedLedgerShares"
+    post:
+      operationId: createLedgerShare
+      tags: [ledger-sharing]
+      summary: Grant a verified application account limited ledger access
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LedgerShareInput"
+      responses:
+        "201":
+          description: New share created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LedgerShareResult"
+        "200":
+          description: Idempotent retry of the same grant request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LedgerShareResult"
+        "409":
+          description: Conflicting request ID or an existing active share
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /ledger-shares/{shareId}/revoke:
+    post:
+      operationId: revokeLedgerShare
+      tags: [ledger-sharing]
+      summary: Revoke a share owned by the signed-in account
+      parameters:
+        - name: shareId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LedgerShareRevokeInput"
+      responses:
+        "200":
+          description: Share revoked or idempotently confirmed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LedgerShareResult"
+  /shared-ledgers:
+    get:
+      operationId: listSharedLedgers
+      tags: [ledger-sharing]
+      summary: List only active shares granted to the signed-in account
+      responses:
+        "200":
+          description: Shared ledgers visible to this authenticated application account
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SharedLedgers"
+  /shared-ledgers/{shareId}/state:
+    get:
+      operationId: getSharedLedgerState
+      tags: [ledger-sharing]
+      summary: Read only project and task fields allowed by an active share
+      parameters:
+        - name: shareId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Redacted shared ledger state
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SharedLedgerState"
+        "404":
+          description: Share missing, revoked, or not granted to this actor
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /shared-ledgers/{shareId}/preview:
+    post:
+      operationId: previewSharedLedgerOperation
+      tags: [ledger-sharing]
+      summary: Validate an explicitly permitted project or task change
+      parameters:
+        - name: shareId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SharedLedgerOperationInput"
+      responses:
+        "200":
+          description: Proposed changes and current ledger revision
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SharedLedgerPreview"
+  /shared-ledgers/{shareId}/operations:
+    post:
+      operationId: commitSharedLedgerOperation
+      tags: [ledger-sharing]
+      summary: Commit a permitted change with actor audit and revision checks
+      parameters:
+        - name: shareId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SharedLedgerOperationInput"
+      responses:
+        "200":
+          description: Idempotently returned, redacted receipt
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/JsonObject"
+        "201":
+          description: Saved, redacted operation receipt
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/JsonObject"
+        "409":
+          description: Idempotency or revision conflict
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /account-files/resolve:
+    get:
+      operationId: resolvePrivateAccountFile
+      tags: [account-files]
+      summary: Resolve an original Library reference for the signed-in account
+      parameters:
+        - in: query
+          name: library_ref
+          required: true
+          schema:
+            type: string
+        - in: query
+          name: version_id
+          required: false
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Account-owned Library file mapping
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/JsonObject"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /account-files/reference/{libraryRef}/{versionId}/download:
+    get:
+      operationId: downloadPrivateAccountFile
+      tags: [account-files]
+      summary: Download a private file by its original Library reference and version
+      parameters:
+        - in: path
+          name: libraryRef
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: versionId
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Private file returned as a non-executable download
+          headers:
+            Content-Disposition:
+              schema:
+                type: string
+            X-Content-Type-Options:
+              schema:
+                type: string
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /account-files/reference/{libraryRef}/download:
+    get:
+      operationId: downloadPrivateAccountFileByUniqueBareReference
+      tags: [account-files]
+      summary: Download a private file when its bare Library reference is unique
+      parameters:
+        - in: path
+          name: libraryRef
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Unique private file returned as a non-executable download
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          description: The bare Library reference matches more than one file version
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/JsonObject"
+  /account-import/preview:
+    post:
+      operationId: previewAccountImport
+      tags: [account-import]
+      summary: Validate and preview a private account backup
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: "#/components/schemas/AccountImportBundleInput"
+      responses:
+        "200":
+          description: Validation and destination conflict preview
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/JsonObject"
+        "400":
+          description: Unsupported or invalid backup
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /account-import/commit:
+    post:
+      operationId: confirmAccountImport
+      tags: [account-import]
+      summary: Import a previously reviewed backup into the signed-in account
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AccountImportConfirmation"
+      responses:
+        "200":
+          description: Imported counts after verification
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/JsonObject"
+        "409":
+          description: Destination conflict, expired review, or repeated import
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /account-import/cancel:
+    post:
+      operationId: cancelAccountImport
+      tags: [account-import]
+      summary: Discard a private import preview
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AccountImportStageCancellation"
+      responses:
+        "204":
+          description: Preview discarded
+  /intake/capabilities:
+    get:
+      operationId: getIntakeCapabilities
+      tags: [intake]
+      summary: Get image intake capabilities
+      responses:
+        "200":
+          description: Supported manual intake and image limits
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/JsonObject"
+  /intake/preview:
+    post:
+      operationId: previewImageIntake
+      tags: [intake]
+      summary: Preview image intake metadata without saving
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ImageIntakePreviewInput"
+      responses:
+        "200":
+          description: Intake preview
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/JsonObject"
+  /intake/commit:
+    post:
+      operationId: commitImageIntake
+      tags: [intake]
+      summary: Save a reviewed intake and its private image
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ImageIntakeCommitInput"
+      responses:
+        "200":
+          description: Saved operation ID
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/JsonObject"
+  /intake/recognize:
+    post:
+      operationId: recognizeImage
+      tags: [intake]
+      summary: Request optional image recognition
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: "#/components/schemas/ImageRecognitionInput"
+      responses:
+        "503":
+          description: Recognition provider is not configured; no image is sent.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /intake/codex-result:
+    post:
+      operationId: submitLocalRecognition
+      tags: [intake]
+      summary: Submit a local recognition result
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: "#/components/schemas/LocalRecognitionInput"
+      responses:
+        "503":
+          description: The original computer-local bridge is unavailable in Replit.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /voice/organize:
+    post:
+      operationId: organizeVoiceTasks
+      tags: [voice]
+      summary: Transcribe and organize a private voice recording into task drafts
+      description: Uses the authenticated account's saved settings when request keys are omitted. Transcribes and optionally organizes audio into drafts; no ledger changes are made.
+      parameters:
+        - name: X-Voice-API-Key
+          in: header
+          required: false
+          description: Optional transient organization key; when omitted, the authenticated account's saved key is used.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 4096
+        - name: X-Voice-Transcription-Key
+          in: header
+          required: false
+          description: Optional transient separate transcription key; when omitted, the authenticated account's saved settings are used.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 4096
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: "#/components/schemas/VoiceOrganizeInput"
+      responses:
+        "200":
+          description: Transcript and editable task suggestions for confirmation
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VoiceOrganizeResponse"
+        "400":
+          description: Invalid recording or task destination
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          description: Account scope or current ledger changed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "413":
+          description: Recording exceeds the supported size
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "502":
+          description: A configured transcription or organization provider could not complete the request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /voice/transcribe:
+    post:
+      operationId: transcribeVoiceNote
+      tags: [voice]
+      summary: Transcribe a recording without organizing tasks
+      description: Uses the authenticated account's saved transcription settings. Returns text and the current ledger version; it does not create or update tasks.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: "#/components/schemas/VoiceTranscribeInput"
+      responses:
+        "200":
+          description: Transcribed text for display and optional user-confirmed save
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VoiceTranscribeResponse"
+        "400":
+          description: Invalid recording
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          description: Saved account transcription configuration is missing
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: Recording format or transcript is unusable
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "502":
+          description: Transcription provider request failed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /voice/organize-transcript:
+    post:
+      operationId: organizeVoiceTranscript
+      tags: [voice]
+      summary: Optionally organize an already transcribed recording
+      description: Uses the authenticated account's saved organization settings. Returns editable task drafts and does not write ledger changes.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/VoiceOrganizeTranscriptInput"
+      responses:
+        "200":
+          description: Editable task suggestions for optional confirmation
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VoiceOrganizeResponse"
+        "400":
+          description: Invalid transcript or task destination
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          description: Account scope, configuration, or current ledger changed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "502":
+          description: Organization provider request failed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /voice/provider/models:
+    post:
+      operationId: listVoiceProviderModels
+      tags: [voice]
+      summary: Test a user's compatible API endpoint and list its models
+      description: Proxies one authenticated, non-persistent request using the submitted user credential and HTTPS base URL. Neither credential nor provider response body is logged or stored.
+      parameters:
+        - name: X-Voice-API-Key
+          in: header
+          required: true
+          description: User-entered credential for this one model-list request; never persisted.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 4096
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/VoiceProviderModelsInput"
+      responses:
+        "200":
+          description: OpenAI-compatible model identifiers returned by the provider
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VoiceProviderModelsResponse"
+        "400":
+          description: Invalid or unsafe provider base URL
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "422":
+          description: The provider rejected the credential or did not return a compatible model list
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "502":
+          description: Provider connection failed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /images/{imageId}:
+    get:
+      operationId: getPrivateImage
+      tags: [intake]
+      summary: Read an image owned by the signed-in user
+      parameters:
+        - name: imageId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Private image bytes
+          content:
+            image/png:
+              schema:
+                type: string
+                format: binary
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+            image/webp:
+              schema:
+                type: string
+                format: binary
+  /storage/uploads/request-url:
+    post:
+      operationId: requestUploadUrl
+      tags: [Storage]
+      summary: Request a presigned URL for private image upload
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UploadUrlInput"
+      responses:
+        "200":
+          description: Presigned upload URL generated.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UploadUrl"
+        "400":
+          description: Invalid upload metadata
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /storage/objects/{objectPath}:
+    get:
+      operationId: getStorageObject
+      tags: [Storage]
+      summary: Serve an object after checking its private ACL
+      parameters:
+        - name: objectPath
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Private object bytes
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        "404":
+          description: Object not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+components:
+  securitySchemes:
+    appSession:
+      type: apiKey
+      in: cookie
+      name: spoken_ledger_session
+  responses:
+    Unauthorized:
+      description: Authentication required
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
+  schemas:
+    AuthLoginInput:
+      type: object
+      additionalProperties: false
+      required: [username, password]
+      properties:
+        username:
+          type: string
+          minLength: 1
+          maxLength: 128
+        password:
+          type: string
+          minLength: 1
+          maxLength: 1024
+    AuthSession:
+      type: object
+      additionalProperties: false
+      required: [authenticated, display_name]
+      properties:
+        authenticated:
+          type: boolean
+          const: true
+        display_name:
+          type: string
+    HealthStatus:
+      type: object
+      properties:
+        status:
+          type: string
+      required:
+        - status
+    JsonObject:
+      type: object
+      additionalProperties: true
+    ErrorEnvelope:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+        message:
+          type: string
+    LedgerSharePermission:
+      type: string
+      description: Sensitive permissions remain unavailable until separately approved.
+      enum:
+        - projects:read
+        - projects:write
+        - projects:delete
+        - tasks:read
+        - tasks:write
+        - tasks:delete
+        - attachments:read
+        - attachments:write
+        - attachments:delete
+        - data:import
+        - data:export
+        - access:manage
+    LedgerShareInput:
+      type: object
+      additionalProperties: false
+      required: [grantee_id, request_id]
+      properties:
+        grantee_id:
+          type: string
+          pattern: "^user_[A-Za-z0-9_-]{3,128}$"
+        request_id:
+          type: string
+          format: uuid
+        permissions:
+          type: array
+          minItems: 2
+          uniqueItems: true
+          default: [projects:read, tasks:read]
+          items:
+            $ref: "#/components/schemas/LedgerSharePermission"
+    LedgerShareRevokeInput:
+      type: object
+      additionalProperties: false
+      required: [request_id]
+      properties:
+        request_id:
+          type: string
+          format: uuid
+    LedgerShare:
+      type: object
+      required: [id, grantee_id, permissions, created_at, status]
+      properties:
+        id:
+          type: string
+          format: uuid
+        grantee_id:
+          type: string
+        permissions:
+          type: array
+          items:
+            $ref: "#/components/schemas/LedgerSharePermission"
+        created_at:
+          type: string
+          format: date-time
+        revoked_at:
+          type: ["string", "null"]
+          format: date-time
+        status:
+          type: string
+          enum: [active, revoked]
+    LedgerShareResult:
+      type: object
+      required: [share, duplicate]
+      properties:
+        share:
+          $ref: "#/components/schemas/LedgerShare"
+        duplicate:
+          type: boolean
+    OwnedLedgerShares:
+      type: object
+      required: [shares]
+      properties:
+        shares:
+          type: array
+          items:
+            $ref: "#/components/schemas/LedgerShare"
+    SharedLedgerAccess:
+      type: object
+      required: [share_id, owner_label, permissions, created_at]
+      properties:
+        share_id:
+          type: string
+          format: uuid
+        owner_label:
+          type: string
+        permissions:
+          type: array
+          items:
+            $ref: "#/components/schemas/LedgerSharePermission"
+        created_at:
+          type: string
+          format: date-time
+    SharedLedgers:
+      type: object
+      required: [ledgers]
+      properties:
+        ledgers:
+          type: array
+          items:
+            $ref: "#/components/schemas/SharedLedgerAccess"
+    SharedLedgerProject:
+      type: object
+      additionalProperties: false
+      required: [id, name, goal, status, version]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        goal:
+          type: string
+        status:
+          type: string
+        version:
+          type: integer
+    SharedLedgerTask:
+      type: object
+      additionalProperties: false
+      required: [id, project_id, title, status, next_action, dependencies, version, updated_at]
+      properties:
+        id:
+          type: string
+        project_id:
+          type: string
+        title:
+          type: string
+        status:
+          type: string
+        next_action:
+          type: string
+        dependencies:
+          type: array
+          items:
+            type: string
+        version:
+          type: integer
+        updated_at:
+          type: string
+          format: date-time
+    SharedLedgerState:
+      type: object
+      required: [share_id, owner_label, revision, data]
+      properties:
+        share_id:
+          type: string
+          format: uuid
+        owner_label:
+          type: string
+        revision:
+          type: integer
+        data:
+          type: object
+          required: [projects, tasks]
+          properties:
+            projects:
+              type: array
+              items:
+                $ref: "#/components/schemas/SharedLedgerProject"
+            tasks:
+              type: array
+              items:
+                $ref: "#/components/schemas/SharedLedgerTask"
+    SharedLedgerChange:
+      type: object
+      additionalProperties: false
+      required: [type, values]
+      properties:
+        type:
+          type: string
+          enum: [create, update, project, settings, document, pending, restore]
+        id:
+          type: string
+        values:
+          $ref: "#/components/schemas/JsonObject"
+    SharedLedgerOperationInput:
+      type: object
+      additionalProperties: false
+      required: [operation_id, idempotency_key, source_event_id, base_version, occurred_at, raw_text, changes]
+      properties:
+        operation_id:
+          type: string
+          minLength: 1
+          maxLength: 200
+        idempotency_key:
+          type: string
+          minLength: 1
+          maxLength: 200
+        source_event_id:
+          type: string
+          minLength: 1
+          maxLength: 200
+        base_version:
+          type: integer
+          minimum: 0
+        occurred_at:
+          type: string
+          format: date-time
+        raw_text:
+          type: string
+          maxLength: 5000
+        confirmed:
+          type: boolean
+          description: Required by the commit endpoint; omitted for preview.
+        changes:
+          type: array
+          maxItems: 100
+          items:
+            $ref: "#/components/schemas/SharedLedgerChange"
+    SharedLedgerPreview:
+      type: object
+      required: [base_version, changes, summary]
+      properties:
+        base_version:
+          type: integer
+        changes:
+          type: array
+          items:
+            $ref: "#/components/schemas/SharedLedgerChange"
+        summary:
+          type: string
+    UploadUrlInput:
+      type: object
+      required: [name, size, contentType]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 255
+        size:
+          type: integer
+          minimum: 1
+          maximum: 1500000
+        contentType:
+          type: string
+          enum: [image/png, image/jpeg, image/webp]
+    UploadUrl:
+      type: object
+      required: [uploadURL, objectPath]
+      properties:
+        uploadURL:
+          type: string
+          format: uri
+        objectPath:
+          type: string
+        metadata:
+          $ref: "#/components/schemas/UploadUrlInput"
+    ImageIntakePreviewInput:
+      type: object
+      required: [draft_json]
+      properties:
+        draft_json:
+          type: string
+        image_meta_json:
+          type: string
+    ImageIntakeCommitInput:
+      type: object
+      required: [payload_json, upload_json]
+      properties:
+        payload_json:
+          type: string
+        upload_json:
+          type: string
+    ImageRecognitionInput:
+      type: object
+      required: [note, request_id]
+      properties:
+        note:
+          type: string
+        request_id:
+          type: string
+    AccountImportBundleInput:
+      type: object
+      required: [snapshot]
+      properties:
+        snapshot:
+          type: string
+          description: Uploaded JSON file field in multipart/form-data.
+        manifest:
+          type: string
+          description: Optional uploaded attachment manifest file.
+        attachments:
+          type: array
+          items:
+            type: string
+            description: Optional original image files named by the manifest.
+    AccountImportConfirmation:
+      type: object
+      required: [stage_id, digest, confirm]
+      properties:
+        stage_id:
+          type: string
+          format: uuid
+        digest:
+          type: string
+          pattern: "^[a-f0-9]{64}$"
+        confirm:
+          type: boolean
+          const: true
+    AccountImportStageCancellation:
+      type: object
+      required: [stage_id]
+      properties:
+        stage_id:
+          type: string
+          format: uuid
+    LocalRecognitionInput:
+      type: object
+      required: [result_json]
+      properties:
+        result_json:
+          type: string
+    VoiceOrganizeInput:
+      type: object
+      required: [audio, project_id, base_url, model, transcription_mode]
+      properties:
+        audio:
+          type: string
+          contentMediaType: audio/webm
+          description: Raw multipart audio file bytes; accepted MIME types are validated by the server.
+        project_id:
+          type: string
+          minLength: 1
+          maxLength: 100
+        base_url:
+          type: string
+          format: uri
+          maxLength: 2048
+        model:
+          type: string
+          minLength: 1
+          maxLength: 200
+        transcription_mode:
+          type: string
+          enum: [compatible, deepseek-asr]
+        transcription_model:
+          type: string
+          maxLength: 200
+        transcription_base_url:
+          type: string
+          format: uri
+          maxLength: 2048
+    VoiceTranscribeInput:
+      type: object
+      required: [audio]
+      properties:
+        audio:
+          type: string
+          contentMediaType: audio/webm
+          description: Raw multipart audio file bytes; accepted MIME types are validated by the server.
+    VoiceTranscribeResponse:
+      type: object
+      required: [transcript, base_version]
+      properties:
+        transcript:
+          type: string
+        base_version:
+          type: integer
+    VoiceOrganizeTranscriptInput:
+      type: object
+      additionalProperties: false
+      required: [transcript, project_id]
+      properties:
+        transcript:
+          type: string
+          minLength: 1
+          maxLength: 12000
+        project_id:
+          type: string
+          minLength: 1
+          maxLength: 100
+    VoiceProviderModelsInput:
+      type: object
+      additionalProperties: false
+      required: [base_url]
+      properties:
+        base_url:
+          type: string
+          format: uri
+          maxLength: 2048
+    VoiceProviderModelsResponse:
+      type: object
+      additionalProperties: false
+      required: [models]
+      properties:
+        models:
+          type: array
+          maxItems: 500
+          items:
+            type: string
+    VoiceTaskSuggestion:
+      type: object
+      required: [title, next_action, project_id, planned_date, possible_duplicates]
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 300
+        next_action:
+          type: string
+          minLength: 1
+          maxLength: 1000
+        project_id:
+          type: string
+        planned_date:
+          type: ["string", "null"]
+          format: date
+        possible_duplicates:
+          type: array
+          items:
+            type: string
+    VoiceOrganizeResponse:
+      type: object
+      required: [transcript, tasks, questions, base_version]
+      properties:
+        transcript:
+          type: string
+        tasks:
+          type: array
+          maxItems: 10
+          items:
+            $ref: "#/components/schemas/VoiceTaskSuggestion"
+        questions:
+          type: array
+          items:
+            type: string
+        base_version:
+          type: integer
+

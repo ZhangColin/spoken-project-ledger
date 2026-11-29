@@ -1,0 +1,69 @@
+{
+  "date": "2026-10-17",
+  "original_site_preserved": true,
+  "architecture": "StarForge-style official Codex CLI native ChatGPT login reuse",
+  "cli_version": "0.153.2",
+  "independent_oauth_in_active_path": false,
+  "credentials_read_copied_or_persisted": false,
+  "paid_api_enabled": false,
+  "local_pairing": "Ephemeral web-to-loopback pairing, separate from CLI account authorization",
+  "native_identity": "Verified ChatGPT account and real image model catalog using account/read and model/list; no thread/turn/login",
+  "real_image_test": {
+    "verified": true,
+    "model": "gpt-6-astra",
+    "bytes": 712812,
+    "sha256": "35f3ebbec8d050df978ce668f845c44eeedf4cbfb5ebf83d806e93a1ac2840b6",
+    "neutral_note_did_not_supply_expected_fields": true,
+    "classification": "reserved_event",
+    "status": "todo",
+    "event_status": "reserved",
+    "date": "2026-10-17",
+    "time": "17:00",
+    "location": "南里山房·宴山海（太阳宫店）山海包厢",
+    "project_name": null,
+    "project_not_guessed": true,
+    "image_evidence_returned": true
+  },
+  "duplicate_preview": {
+    "matched_existing_item": "t-dinner-20261017-nanli",
+    "action": "inspect",
+    "business_changes": 0,
+    "save_disabled": true,
+    "original_image_not_saved_to_production": true
+  },
+  "same_request_web_retry": {
+    "passed": true,
+    "total_local_attempts_before": 6,
+    "total_local_attempts_after": 6,
+    "successful_requests": 1
+  },
+  "production_state": {
+    "revision": 23,
+    "projects": 8,
+    "items": 24,
+    "documents": 3,
+    "full_readback_equal_to_baseline": true,
+    "business_writes": 0
+  },
+  "historical_attempts": {
+    "independent_oauth_failed": 3,
+    "native_notification_misclassification_failed": 2,
+    "native_success": 1,
+    "counts_not_reset": true
+  },
+  "native_transport": "Unique final JSON, turn.completed, exit0, strict schema; nonfatal official ErrorItem notification excluded from content; tools/fatal/unknown/incomplete rejected",
+  "concurrency": "Timeout responds promptly; lock held until original recognizer cleanup settles; late success/rejection cannot overwrite failed request",
+  "privacy": "Original photo only in isolated local temporary task; cleanup after completion; no raw errors/tokens in logs; structured result7 days, request/hash/quota tombstones long term",
+  "browser_mock_assertions": {
+    "codex_bridge": 33,
+    "existing_image_intake": 40
+  },
+  "unit_tests": {
+    "passed": 211,
+    "files": 14
+  },
+  "typescript_no_emit": "passed",
+  "production_build": "passed",
+  "production_note": "Publication and post-deployment policy/MCP/data comparison recorded separately in ignored acceptance.json; no new Site or migration",
+  "dot": "Original7-tool MCP contract retained; historical operation receipt independently readable; no production test write"
+}
