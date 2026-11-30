@@ -82,10 +82,12 @@ check 'compose 不映射宿主端口（对外只经共享 nginx）' "$APP" '^[[:
 check 'compose 经 env_file 注入环境值（../.env.production，相对 compose 文件解析）' "$APP" '^[[:space:]]+- \.\./\.env\.production$'
 n_health=$(grep -cE '^[[:space:]]+healthcheck:' "$APP" || true)
 if [ "$n_health" -ge 3 ]; then ok "compose 三个服务都配健康检查（$n_health 处）"; else bad "compose 健康检查不足 3 处（实际 $n_health）"; fi
+check '生产 MinIO 用 Docker Hub 上游 pgsty/minio（多架构；镜像站只有 amd64，服务器是 ARM64）' "$APP" '^[[:space:]]+image: pgsty/minio:'
 minio_img_prod=$(grep -m1 -E '^[[:space:]]+image: .*minio' "$APP" | sed 's/.*image: //' | tr -d ' \r')
 minio_img_local=$(grep -m1 -E '^[[:space:]]+image: .*minio' "$LOCAL_COMPOSE" | sed 's/.*image: //' | tr -d ' \r')
-if [ -n "$minio_img_prod" ] && [ "$minio_img_prod" = "$minio_img_local" ]; then
-  ok "生产与本地用同一个 MinIO 镜像（$minio_img_prod）"
+# 本地走 SWR 镜像站（国内网络），生产走上游——registry 前缀不同，仓库末段:标签必须一致
+if [ -n "$minio_img_prod" ] && [ "${minio_img_prod##*/}" = "${minio_img_local##*/}" ]; then
+  ok "生产与本地 MinIO 同仓库同版本（${minio_img_prod##*/}）"
 else
   bad "生产与本地 MinIO 镜像不一致（生产 $minio_img_prod ／ 本地 $minio_img_local）"
 fi

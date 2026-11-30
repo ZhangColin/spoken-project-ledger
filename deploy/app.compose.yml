@@ -62,8 +62,10 @@ services:
       - webnet
 
   minio:
-    # 与本地一致：华为云 SWR 的 pgsty/minio 社区分支镜像（用户网络已验证可拉取）。
-    image: swr.cn-north-4.myhuaweicloud.com/ddn-k8s/docker.io/pgsty/minio:RELEASE.2026-08-04T00-00-00Z
+    # pgsty/minio 社区分支镜像（《接单吧阿里云生产迁移手册》同款），与本地同一版本。
+    # 生产从 Docker Hub 上游拉：上游是多架构（服务器 ARM64）；本地那份走华为云 SWR 镜像站
+    # （swr.cn-north-4.../ddn-k8s，见 local.compose.yml——镜像站只同步了 amd64，且国内网络才需要它）。
+    image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z
     container_name: spoken-ledger-minio
     command: ["minio", "server", "/data"]
     # MINIO_ROOT_USER / MINIO_ROOT_PASSWORD 由 env_file 注入（env_file 不参与 compose 插值，
