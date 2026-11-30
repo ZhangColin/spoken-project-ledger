@@ -198,9 +198,11 @@ docker compose -f deploy/app.compose.yml up -d --build
 echo "-- 共享 nginx 配置与证书经门禁安装（撞车即拒/语法门禁/失败回滚；conf.d 挂载热更）"
 "$INFRA_PATH/install-nginx-conf.sh" spoken-ledger "$PWD/deploy/nginx/spoken-ledger.conf" "$PWD/deploy/certs"
 
-echo "-- 等应用就绪（经共享 nginx 探 HTTPS 首页，最长 120s）"
+echo "-- 等应用就绪（先等门禁 reload 生效——80 对本域名回 301 是本 conf 已加载的确定信号，"
+echo "   只探 443 可能被别的 443 server 块以 -k 假阳性通过；再探 HTTPS 首页。最长 120s）"
 i=0
-until [ "$(curl -sk -o /dev/null -w '%{http_code}' --resolve "$DOMAIN:443:127.0.0.1" "https://$DOMAIN/")" = "200" ]; do
+until [ "$(curl -s -o /dev/null -w '%{http_code}' -H "Host: $DOMAIN" http://127.0.0.1/)" = "301" ] \
+   && [ "$(curl -sk -o /dev/null -w '%{http_code}' --resolve "$DOMAIN:443:127.0.0.1" "https://$DOMAIN/")" = "200" ]; do
   i=$((i+1))
   [ "$i" -ge 60 ] && { echo "应用 120s 未就绪；查日志：deploy/server.sh logs api"; exit 1; }
   sleep 2
