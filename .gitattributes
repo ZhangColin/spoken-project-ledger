@@ -2,3 +2,6 @@
 *.sh text eol=lf
 deploy/** text eol=lf
 .dockerignore text eol=lf
+
+# 附件备份是二进制原件（docx/pdf 无扩展名，会被 git 误判为文本）——禁止换行符转换
+scripts/attachments-export/** -text
