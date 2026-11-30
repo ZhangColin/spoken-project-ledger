@@ -104,7 +104,11 @@ async function uploadImage(scope: string, image: LocalImage, imageMeta: IntakeIm
     scope,
     { name: image.name, size: image.size, contentType: image.type },
   );
-  if (!target.uploadURL.startsWith("https://") || !target.objectPath.startsWith("/objects/")) {
+  // 生产环境的预签名地址必须是 https；本地开发直连 http://localhost 的 MinIO。
+  const uploadUrlAllowed =
+    target.uploadURL.startsWith("https://") ||
+    (import.meta.env.DEV && /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?\//.test(target.uploadURL));
+  if (!uploadUrlAllowed || !target.objectPath.startsWith("/objects/")) {
     throw new IntakeError("私有图片上传地址无效", 502, "UPLOAD_URL");
   }
   const response = await fetch(target.uploadURL, {

@@ -1,6 +1,23 @@
-import { File } from '@google-cloud/storage';
+// S3 user metadata keys cannot contain ':' (the old GCS key was
+// "custom:aclPolicy"), so policies are stored under this key instead. The
+// attachment importer maps the legacy key onto this one.
+const ACL_POLICY_METADATA_KEY = 'acl-policy';
 
-const ACL_POLICY_METADATA_KEY = 'custom:aclPolicy';
+export interface StoredObjectMetadata {
+  contentType?: string;
+  size?: number | string;
+  cacheControl?: string;
+  metadata: Record<string, string>;
+}
+
+// Structural interface implemented by StoredFile in objectStorage.ts. Kept
+// structural so this module has no runtime dependency on the storage client.
+export interface AclObjectFile {
+  readonly name: string;
+  exists(): Promise<[boolean]>;
+  getMetadata(): Promise<[StoredObjectMetadata]>;
+  setMetadata(update: { metadata: Record<string, string> }): Promise<void>;
+}
 
 // Can be flexibly defined according to the use case.
 //
@@ -29,7 +46,7 @@ export interface ObjectAclRule {
   permission: ObjectPermission;
 }
 
-// Stored as object custom metadata under "custom:aclPolicy" (JSON string).
+// Stored as object custom metadata under "acl-policy" (JSON string).
 export interface ObjectAclPolicy {
   owner: string;
   visibility: 'public' | 'private';
@@ -68,7 +85,7 @@ function createObjectAccessGroup(
 }
 
 export async function setObjectAclPolicy(
-  objectFile: File,
+  objectFile: AclObjectFile,
   aclPolicy: ObjectAclPolicy,
 ): Promise<void> {
   const [exists] = await objectFile.exists();
@@ -84,7 +101,7 @@ export async function setObjectAclPolicy(
 }
 
 export async function getObjectAclPolicy(
-  objectFile: File,
+  objectFile: AclObjectFile,
 ): Promise<ObjectAclPolicy | null> {
   const [metadata] = await objectFile.getMetadata();
   const aclPolicy = metadata?.metadata?.[ACL_POLICY_METADATA_KEY];
@@ -100,7 +117,7 @@ export async function canAccessObject({
   requestedPermission,
 }: {
   userId?: string;
-  objectFile: File;
+  objectFile: AclObjectFile;
   requestedPermission: ObjectPermission;
 }): Promise<boolean> {
   const aclPolicy = await getObjectAclPolicy(objectFile);

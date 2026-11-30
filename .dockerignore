@@ -1,0 +1,26 @@
+# 部署包/镜像构建上下文白名单之外的排除项（deploy/build-bundle.sh 的 INCLUDE 是第一道，
+# 本文件是服务器侧 docker build 的第二道）。与 build-bundle.sh 的白名单保持一致，
+# deploy/validate.sh 会校验两者不漂移。
+
+.git
+node_modules
+**/node_modules
+**/dist
+
+# 秘密值与迁移输入（绝不进镜像）
+.env
+.env.*
+*.dump
+temp.env
+deploy/certs
+scripts/attachments-export
+scripts/attachments-export.tar.gz
+
+# 与运行无关
+.migration-backup
+.agents
+artifacts/mockup-sandbox
+.vite
+.replit
+.replitignore
+apply-todocheck-*.sh

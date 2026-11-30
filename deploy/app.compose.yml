@@ -1,0 +1,94 @@
+# Spoken Project Ledger - 生产编排（对齐 SiounexPP / aiplatform 的部署单元布局）
+# 服务器应用根执行：docker compose -f deploy/app.compose.yml up -d --build
+# （环境值经 env_file ../.env.production 注入——路径相对本 compose 文件解析）
+# 三个容器只接入共享 webnet，不映射宿主端口；对外服务由共享 nginx（semgravio-nginx）
+# 反代到 web 容器。数据库不在本编排内——用共享 PostgreSQL（semgravio-pg），
+# 库/账号由 deploy/restore-db.sh 经 infra 的 ensure-db-user.sh 创建。
+name: spoken-ledger
+
+services:
+  api:
+    build:
+      context: ..
+      dockerfile: deploy/app.Dockerfile
+    image: spoken-ledger-api:latest
+    container_name: spoken-ledger-api
+    # NODE_ENV=production 已固化在镜像里（deploy/app.Dockerfile）。
+    # PORT / DATABASE_URL / APP_LOGIN_* / STORAGE_* 由 env_file 注入，
+    # 模板与说明见 deploy/env.app.example。
+    env_file:
+      - ../.env.production
+    depends_on:
+      minio:
+        condition: service_healthy
+    healthcheck:
+      # 未登录访问受保护接口返回 401——服务存活的正确信号（唯一无认证端点是 login）
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:'+(process.env.PORT||5000)+'/api/auth/session').then(r=>process.exit(r.status===401?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+    restart: unless-stopped
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    networks:
+      - webnet
+
+  web:
+    build:
+      context: ..
+      dockerfile: deploy/web.Dockerfile
+    image: spoken-ledger-web:latest
+    container_name: spoken-ledger-web
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://127.0.0.1/"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+    restart: unless-stopped
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    networks:
+      - webnet
+
+  minio:
+    # 与本地一致：华为云 SWR 的 pgsty/minio 社区分支镜像（用户网络已验证可拉取）。
+    image: swr.cn-north-4.myhuaweicloud.com/ddn-k8s/docker.io/pgsty/minio:RELEASE.2026-08-04T00-00-00Z
+    container_name: spoken-ledger-minio
+    command: ["minio", "server", "/data"]
+    # MINIO_ROOT_USER / MINIO_ROOT_PASSWORD 由 env_file 注入（env_file 不参与 compose 插值，
+    # 所以不能用 ${} 引用 ../.env.production 里的值）
+    env_file:
+      - ../.env.production
+    volumes:
+      - minio-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "mc ready local || curl -fsS http://127.0.0.1:9000/minio/health/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    networks:
+      - webnet
+
+volumes:
+  minio-data:
+
+networks:
+  webnet:
+    external: true

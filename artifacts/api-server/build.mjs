@@ -15,7 +15,11 @@ async function buildAll() {
   await rm(distDir, { recursive: true, force: true });
 
   await esbuild({
-    entryPoints: [path.resolve(artifactDir, "src/index.ts")],
+    entryPoints: {
+      index: path.resolve(artifactDir, "src/index.ts"),
+      // 附件导入器：服务器上在 api 容器内执行 node dist/import-attachments.mjs <导出目录>
+      "import-attachments": path.resolve(artifactDir, "scripts/import-attachments.ts"),
+    },
     platform: "node",
     bundle: true,
     format: "esm",

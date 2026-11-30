@@ -1,0 +1,4 @@
+# 部署物恒 LF：Windows 检出也不转 CRLF（脚本要经 scp/git archive 到 Linux 服务器直接 bash 执行）
+*.sh text eol=lf
+deploy/** text eol=lf
+.dockerignore text eol=lf

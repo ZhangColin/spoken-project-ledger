@@ -54,3 +54,10 @@ Thumbs.db
 # Replit
 .cache/
 .local/
+
+# 本地环境值与部署秘密值（不得提交；模板 *.example 除外）
+.env
+.env.*
+!*.example
+deploy/certs/
+dist/

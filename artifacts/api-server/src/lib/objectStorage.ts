@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'crypto';
 import { Readable } from 'stream';
-import { File, Storage } from '@google-cloud/storage';
+import { Client as MinioClient, CopyDestinationOptions, CopySourceOptions } from 'minio';
 
 import {
   canAccessObject,
@@ -8,9 +8,9 @@ import {
   ObjectAclPolicy,
   ObjectPermission,
   setObjectAclPolicy,
+  type StoredObjectMetadata,
 } from './objectAcl';
 
-const REPLIT_SIDECAR_ENDPOINT = 'http://127.0.0.1:1106';
 const PRIVATE_IMAGE_PATH = /^\/objects\/account-imports\/[0-9a-f-]{36}\/img_[a-f0-9]{64}$/;
 const PRIVATE_ACCOUNT_FILE_PATH = /^\/objects\/account-files\/[0-9a-f-]{36}\/[0-9a-f-]{36}$/;
 const PRIVATE_ACCOUNT_FILE_MIMES = new Set([
@@ -25,23 +25,203 @@ const PRIVATE_ACCOUNT_FILE_MIMES = new Set([
   'image/webp',
 ]);
 
-export const objectStorageClient = new Storage({
-  credentials: {
-    audience: 'replit',
-    subject_token_type: 'access_token',
-    token_url: `${REPLIT_SIDECAR_ENDPOINT}/token`,
-    type: 'external_account',
-    credential_source: {
-      url: `${REPLIT_SIDECAR_ENDPOINT}/credential`,
-      format: {
-        type: 'json',
-        subject_token_field_name: 'access_token',
-      },
-    },
-    universe_domain: 'googleapis.com',
-  },
-  projectId: '',
-});
+// ---------------------------------------------------------------------------
+// MinIO / S3-compatible storage backend (replaces the Replit GCS sidecar).
+//
+// Configuration (all read lazily so tests can import this module without env):
+//   STORAGE_ENDPOINT         internal endpoint the API talks to, e.g. http://minio:9000
+//   STORAGE_PUBLIC_ENDPOINT  browser-reachable base used when signing upload URLs;
+//                            defaults to STORAGE_ENDPOINT (local dev). In production
+//                            this is https://<domain> and nginx routes /<bucket>/ to MinIO.
+//   STORAGE_ACCESS_KEY / STORAGE_SECRET_KEY
+//   STORAGE_REGION           optional, defaults to us-east-1 (kept explicit so
+//                            presigning never needs a region lookup round-trip)
+//
+// Bucket layout is unchanged from Replit: PRIVATE_OBJECT_DIR and
+// PUBLIC_OBJECT_SEARCH_PATHS keep the /<bucket>/<prefix> form, database rows keep
+// /objects/... paths.
+// ---------------------------------------------------------------------------
+
+interface StorageSettings {
+  endpoint: URL;
+  publicEndpoint: URL;
+  accessKey: string;
+  secretKey: string;
+  region: string;
+}
+
+let cachedSettings: StorageSettings | null = null;
+let cachedInternalClient: MinioClient | null = null;
+let cachedSigningClient: MinioClient | null = null;
+
+function requiredEnv(name: string): string {
+  const value = process.env[name]?.trim();
+  if (!value) {
+    throw new Error(`${name} is not set. Object storage requires STORAGE_ENDPOINT, ` +
+      'STORAGE_ACCESS_KEY and STORAGE_SECRET_KEY (MinIO).');
+  }
+  return value;
+}
+
+function parseEndpoint(name: string, raw: string): URL {
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    throw new Error(`${name} must be an http(s) URL, got: ${raw}`);
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+    throw new Error(`${name} must be an http(s) URL, got: ${raw}`);
+  }
+  return url;
+}
+
+function storageSettings(): StorageSettings {
+  if (cachedSettings) return cachedSettings;
+  const endpoint = parseEndpoint('STORAGE_ENDPOINT', requiredEnv('STORAGE_ENDPOINT'));
+  const publicEndpoint = parseEndpoint(
+    'STORAGE_PUBLIC_ENDPOINT',
+    process.env.STORAGE_PUBLIC_ENDPOINT?.trim() || endpoint.toString(),
+  );
+  cachedSettings = {
+    endpoint,
+    publicEndpoint,
+    accessKey: requiredEnv('STORAGE_ACCESS_KEY'),
+    secretKey: requiredEnv('STORAGE_SECRET_KEY'),
+    region: process.env.STORAGE_REGION?.trim() || 'us-east-1',
+  };
+  return cachedSettings;
+}
+
+function minioClientFor(endpoint: URL): MinioClient {
+  const settings = storageSettings();
+  return new MinioClient({
+    endPoint: endpoint.hostname,
+    port: endpoint.port ? Number(endpoint.port) : endpoint.protocol === 'https:' ? 443 : 80,
+    useSSL: endpoint.protocol === 'https:',
+    accessKey: settings.accessKey,
+    secretKey: settings.secretKey,
+    region: settings.region,
+    pathStyle: true,
+  });
+}
+
+function internalClient(): MinioClient {
+  if (!cachedInternalClient) cachedInternalClient = minioClientFor(storageSettings().endpoint);
+  return cachedInternalClient;
+}
+
+// Presigned URLs must carry the host the browser will actually reach; the
+// signature covers that host, so signing goes through a client configured with
+// the public endpoint while object operations use the internal one.
+function signingClient(): MinioClient {
+  if (!cachedSigningClient) cachedSigningClient = minioClientFor(storageSettings().publicEndpoint);
+  return cachedSigningClient;
+}
+
+const CUSTOM_METADATA_PREFIX = 'x-amz-meta-';
+
+// Standard HTTP/S3 headers that statObject mixes into metaData alongside the
+// user metadata (whose x-amz-meta- prefix the SDK has already stripped).
+const STANDARD_METADATA_HEADERS = new Set([
+  'content-type', 'cache-control', 'content-encoding', 'content-disposition',
+  'content-length', 'content-md5', 'content-language', 'expires', 'etag',
+  'last-modified',
+]);
+
+export class StoredFile {
+  constructor(
+    private readonly client: MinioClient,
+    readonly bucket: string,
+    readonly name: string,
+  ) {}
+
+  async exists(): Promise<[boolean]> {
+    try {
+      await this.client.statObject(this.bucket, this.name);
+      return [true];
+    } catch (error) {
+      if (isNotFound(error)) return [false];
+      throw error;
+    }
+  }
+
+  async getMetadata(): Promise<[StoredObjectMetadata]> {
+    const stat = await this.client.statObject(this.bucket, this.name);
+    const headers = (stat.metaData ?? {}) as Record<string, string>;
+    const custom: Record<string, string> = {};
+    for (const [key, value] of Object.entries(headers)) {
+      const lower = key.toLowerCase();
+      if (lower.startsWith(CUSTOM_METADATA_PREFIX)) {
+        custom[lower.slice(CUSTOM_METADATA_PREFIX.length)] = value;
+      } else if (!STANDARD_METADATA_HEADERS.has(lower) && !lower.startsWith('x-amz-')) {
+        custom[lower] = value;
+      }
+    }
+    return [{
+      contentType: headers['content-type'],
+      size: stat.size,
+      cacheControl: headers['cache-control'],
+      metadata: custom,
+    }];
+  }
+
+  // Replaces custom metadata via an in-place server-side copy. Content-Type and
+  // Cache-Control survive because S3 drops them unless re-sent on REPLACE.
+  async setMetadata(update: { metadata: Record<string, string> }): Promise<void> {
+    const [current] = await this.getMetadata();
+    const userMetadata: Record<string, string> = { ...current.metadata };
+    for (const [key, value] of Object.entries(update.metadata)) {
+      userMetadata[key.toLowerCase()] = value;
+    }
+    const headers: Record<string, string> = {};
+    if (current.contentType) headers['Content-Type'] = current.contentType;
+    if (current.cacheControl) headers['Cache-Control'] = current.cacheControl;
+    const source = new CopySourceOptions({ Bucket: this.bucket, Object: this.name });
+    const destination = new CopyDestinationOptions({
+      Bucket: this.bucket,
+      Object: this.name,
+      UserMetadata: userMetadata,
+      MetadataDirective: 'REPLACE',
+      Headers: headers,
+    });
+    await this.client.copyObject(source, destination);
+  }
+
+  async save(
+    bytes: Buffer,
+    options: { metadata: { contentType: string; cacheControl?: string } },
+  ): Promise<void> {
+    const metadata: Record<string, string> = { 'Content-Type': options.metadata.contentType };
+    if (options.metadata.cacheControl) metadata['Cache-Control'] = options.metadata.cacheControl;
+    await this.client.putObject(this.bucket, this.name, bytes, bytes.length, metadata);
+  }
+
+  async delete(_options?: { ignoreNotFound?: boolean }): Promise<void> {
+    // S3 deletes are idempotent; removing a missing key is not an error.
+    await this.client.removeObject(this.bucket, this.name);
+  }
+
+  async download(): Promise<[Buffer]> {
+    const stream = await this.client.getObject(this.bucket, this.name);
+    const chunks: Buffer[] = [];
+    for await (const chunk of stream) {
+      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    }
+    return [Buffer.concat(chunks)];
+  }
+
+  async createReadStream(): Promise<Readable> {
+    return this.client.getObject(this.bucket, this.name);
+  }
+}
+
+function isNotFound(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const candidate = error as { code?: string; message?: string };
+  return candidate.code === 'NoSuchKey' || candidate.code === 'NotFound' ||
+    candidate.code === 'NoSuchObject' || candidate.message === 'Not Found';
+}
 
 export class ObjectNotFoundError extends Error {
   constructor() {
@@ -53,6 +233,10 @@ export class ObjectNotFoundError extends Error {
 
 export class ObjectStorageService {
   constructor() {}
+
+  private file(bucketName: string, objectName: string): StoredFile {
+    return new StoredFile(internalClient(), bucketName, objectName);
+  }
 
   async writePrivateObject(
     objectPath: string,
@@ -69,9 +253,8 @@ export class ObjectStorageService {
     }
     const privateDir = this.getPrivateObjectDir().replace(/\/$/, "");
     const { bucketName, objectName } = parseObjectPath(`${privateDir}${objectPath.slice("/objects".length)}`);
-    const file = objectStorageClient.bucket(bucketName).file(objectName);
+    const file = this.file(bucketName, objectName);
     await file.save(bytes, {
-      resumable: false,
       metadata: {
         contentType: mimeType,
         cacheControl: "private, no-store",
@@ -91,7 +274,7 @@ export class ObjectStorageService {
     }
     const privateDir = this.getPrivateObjectDir().replace(/\/$/, "");
     const { bucketName, objectName } = parseObjectPath(`${privateDir}${objectPath.slice("/objects".length)}`);
-    await objectStorageClient.bucket(bucketName).file(objectName).delete({ ignoreNotFound: true });
+    await this.file(bucketName, objectName).delete({ ignoreNotFound: true });
   }
 
   async verifyPrivateObject(
@@ -126,9 +309,8 @@ export class ObjectStorageService {
     }
     const privateDir = this.getPrivateObjectDir().replace(/\/$/, '');
     const { bucketName, objectName } = parseObjectPath(`${privateDir}${objectPath.slice('/objects'.length)}`);
-    const file = objectStorageClient.bucket(bucketName).file(objectName);
+    const file = this.file(bucketName, objectName);
     await file.save(bytes, {
-      resumable: false,
       metadata: { contentType: mimeType, cacheControl: 'private, no-store' },
     });
     try {
@@ -156,13 +338,13 @@ export class ObjectStorageService {
       !!policy && policy.visibility === 'private' && policy.owner === ownerId;
   }
 
-  async getOwnedPrivateAccountFile(objectPath: string, ownerId: string): Promise<{ file: File; metadata: Record<string, unknown> }> {
+  async getOwnedPrivateAccountFile(objectPath: string, ownerId: string): Promise<{ file: StoredFile; metadata: Record<string, unknown> }> {
     if (!PRIVATE_ACCOUNT_FILE_PATH.test(objectPath) || !ownerId) throw new ObjectNotFoundError();
     const file = await this.getObjectEntityFile(objectPath);
     const [metadata] = await file.getMetadata();
     const policy = await getObjectAclPolicy(file);
     if (!policy || policy.visibility !== 'private' || policy.owner !== ownerId) throw new ObjectNotFoundError();
-    return { file, metadata: metadata as Record<string, unknown> };
+    return { file, metadata: metadata as unknown as Record<string, unknown> };
   }
 
   getPublicObjectSearchPaths(): Array<string> {
@@ -177,8 +359,8 @@ export class ObjectStorageService {
     );
     if (paths.length === 0) {
       throw new Error(
-        "PUBLIC_OBJECT_SEARCH_PATHS not set. Create a bucket in 'Object Storage' " +
-          'tool and set PUBLIC_OBJECT_SEARCH_PATHS env var (comma-separated paths).',
+        'PUBLIC_OBJECT_SEARCH_PATHS not set. Point it at the public prefix in ' +
+          'MinIO (/<bucket>/<prefix>, comma-separated).',
       );
     }
     return paths;
@@ -188,20 +370,19 @@ export class ObjectStorageService {
     const dir = process.env.PRIVATE_OBJECT_DIR || '';
     if (!dir) {
       throw new Error(
-        "PRIVATE_OBJECT_DIR not set. Create a bucket in 'Object Storage' " +
-          'tool and set PRIVATE_OBJECT_DIR env var.',
+        'PRIVATE_OBJECT_DIR not set. Point it at the private prefix in MinIO ' +
+          '(/<bucket>/<prefix>).',
       );
     }
     return dir;
   }
 
-  async searchPublicObject(filePath: string): Promise<File | null> {
+  async searchPublicObject(filePath: string): Promise<StoredFile | null> {
     for (const searchPath of this.getPublicObjectSearchPaths()) {
       const fullPath = `${searchPath}/${filePath}`;
 
       const { bucketName, objectName } = parseObjectPath(fullPath);
-      const bucket = objectStorageClient.bucket(bucketName);
-      const file = bucket.file(objectName);
+      const file = this.file(bucketName, objectName);
 
       const [exists] = await file.exists();
       if (exists) {
@@ -213,19 +394,18 @@ export class ObjectStorageService {
   }
 
   async downloadObject(
-    file: File,
+    file: StoredFile,
     cacheTtlSec: number = 3600,
   ): Promise<Response> {
     const [metadata] = await file.getMetadata();
     const aclPolicy = await getObjectAclPolicy(file);
     const isPublic = aclPolicy?.visibility === 'public';
 
-    const nodeStream = file.createReadStream();
+    const nodeStream = await file.createReadStream();
     const webStream = Readable.toWeb(nodeStream) as ReadableStream;
 
     const headers: Record<string, string> = {
-      'Content-Type':
-        (metadata.contentType as string) || 'application/octet-stream',
+      'Content-Type': metadata.contentType || 'application/octet-stream',
       'Cache-Control': `${isPublic ? 'public' : 'private'}, max-age=${cacheTtlSec}`,
     };
     if (metadata.size) {
@@ -239,8 +419,8 @@ export class ObjectStorageService {
     const privateObjectDir = this.getPrivateObjectDir();
     if (!privateObjectDir) {
       throw new Error(
-        "PRIVATE_OBJECT_DIR not set. Create a bucket in 'Object Storage' " +
-          'tool and set PRIVATE_OBJECT_DIR env var.',
+        'PRIVATE_OBJECT_DIR not set. Point it at the private prefix in MinIO ' +
+          '(/<bucket>/<prefix>).',
       );
     }
 
@@ -249,15 +429,10 @@ export class ObjectStorageService {
 
     const { bucketName, objectName } = parseObjectPath(fullPath);
 
-    return signObjectURL({
-      bucketName,
-      objectName,
-      method: 'PUT',
-      ttlSec: 900,
-    });
+    return signingClient().presignedPutObject(bucketName, objectName, 900);
   }
 
-  async getObjectEntityFile(objectPath: string): Promise<File> {
+  async getObjectEntityFile(objectPath: string): Promise<StoredFile> {
     if (!objectPath.startsWith('/objects/')) {
       throw new ObjectNotFoundError();
     }
@@ -274,8 +449,7 @@ export class ObjectStorageService {
     }
     const objectEntityPath = `${entityDir}${entityId}`;
     const { bucketName, objectName } = parseObjectPath(objectEntityPath);
-    const bucket = objectStorageClient.bucket(bucketName);
-    const objectFile = bucket.file(objectName);
+    const objectFile = this.file(bucketName, objectName);
     const [exists] = await objectFile.exists();
     if (!exists) {
       throw new ObjectNotFoundError();
@@ -284,23 +458,26 @@ export class ObjectStorageService {
   }
 
   normalizeObjectEntityPath(rawPath: string): string {
-    if (!rawPath.startsWith('https://storage.googleapis.com/')) {
+    const publicBase = storageSettings().publicEndpoint.toString().replace(/\/$/, '');
+    if (!rawPath.startsWith(`${publicBase}/`)) {
       return rawPath;
     }
 
     const url = new URL(rawPath);
-    const rawObjectPath = url.pathname;
+    const pathParts = url.pathname.replace(/^\/+/, '').split('/');
+    if (pathParts.length < 2) {
+      return url.pathname;
+    }
+    // Path-style S3 URL: /<bucket>/<object key>
+    const objectKey = pathParts.slice(1).join('/');
 
-    let objectEntityDir = this.getPrivateObjectDir();
-    if (!objectEntityDir.endsWith('/')) {
-      objectEntityDir = `${objectEntityDir}/`;
+    const { objectName: privatePrefix } = parseObjectPath(this.getPrivateObjectDir());
+    const prefixWithSlash = privatePrefix ? `${privatePrefix}/` : '';
+    if (!objectKey.startsWith(prefixWithSlash)) {
+      return url.pathname;
     }
 
-    if (!rawObjectPath.startsWith(objectEntityDir)) {
-      return rawObjectPath;
-    }
-
-    const entityId = rawObjectPath.slice(objectEntityDir.length);
+    const entityId = objectKey.slice(prefixWithSlash.length);
     return `/objects/${entityId}`;
   }
 
@@ -324,7 +501,7 @@ export class ObjectStorageService {
     requestedPermission,
   }: {
     userId?: string;
-    objectFile: File;
+    objectFile: StoredFile;
     requestedPermission?: ObjectPermission;
   }): Promise<boolean> {
     return canAccessObject({
@@ -354,46 +531,4 @@ function parseObjectPath(path: string): {
     bucketName,
     objectName,
   };
-}
-
-async function signObjectURL({
-  bucketName,
-  objectName,
-  method,
-  ttlSec,
-}: {
-  bucketName: string;
-  objectName: string;
-  method: 'GET' | 'PUT' | 'DELETE' | 'HEAD';
-  ttlSec: number;
-}): Promise<string> {
-  const request = {
-    bucket_name: bucketName,
-    object_name: objectName,
-    method,
-    expires_at: new Date(Date.now() + ttlSec * 1000).toISOString(),
-  };
-  const response = await fetch(
-    `${REPLIT_SIDECAR_ENDPOINT}/object-storage/signed-object-url`,
-    {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(request),
-      signal: AbortSignal.timeout(30_000),
-    },
-  );
-  if (!response.ok) {
-    throw new Error(
-      `Failed to sign object URL, errorcode: ${response.status}, ` +
-        `make sure you're running on Replit`,
-    );
-  }
-
-  const result = (await response.json()) as { signed_url?: unknown };
-  if (typeof result.signed_url !== "string" || !result.signed_url.startsWith("https://")) {
-    throw new Error("Object storage returned an invalid signed URL.");
-  }
-  return result.signed_url;
 }
