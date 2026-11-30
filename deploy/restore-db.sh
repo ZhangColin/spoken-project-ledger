@@ -6,7 +6,10 @@
 # 做的事：
 #   ① 上传 dump 到服务器 ~/spoken-ledger-restore.dump（服务器上已有内容一致的副本则跳过）；
 #   ② 经 infra 的 ensure-db-user.sh 建库建号——幂等：建 spoken_ledger 库＋同名低权限账号；
-#   ③ 应用容器在跑则先停（恢复期间不对外服务），在 semgravio-pg 容器内用 pg_restore 灌入：
+#   ③ 应用容器在跑则先停（恢复期间不对外服务），在 semgravio-pg 容器内恢复：
+#        pg_restore 转纯 SQL → 过滤 pg_attver → psql 灌入
+#        pg_attver 是 Replit 定制 PG 的私有列参数，社区版不认识；不滤掉的话
+#        pg_restore 会把 CREATE TABLE 连同它一起整批拒绝，表建不起来
 #        --clean --if-exists         库里有旧数据就先删再灌——切换当天拿新 dump 重跑本脚本即可覆盖
 #        --no-owner --no-privileges  对象归 spoken_ledger 所有，不依赖 Replit 侧的角色
 #        --schema=public             只恢复应用自己的表，跳过 Replit 内部的 _system 模式
@@ -116,10 +119,12 @@ for c in spoken-ledger-web spoken-ledger-api; do
 done
 [ -z "$stopped" ] || echo "-- 应用容器已暂停（$stopped），恢复完成后启动"
 
-echo "-- 恢复 $DUMP_NAME → spoken_ledger"
+echo "-- 恢复 $DUMP_NAME → spoken_ledger（纯 SQL 管道，滤掉 Replit 私有参数 pg_attver）"
 restore_failed=0
-docker exec -i semgravio-pg pg_restore -U spoken_ledger -d spoken_ledger \
-  --clean --if-exists --no-owner --no-privileges --schema=public < "$HOME/$DUMP_NAME" \
+docker exec -i semgravio-pg pg_restore --clean --if-exists --no-owner --no-privileges --schema=public -f - \
+  < "$HOME/$DUMP_NAME" \
+  | sed '/pg_attver/d' \
+  | docker exec -i semgravio-pg psql -U spoken_ledger -d spoken_ledger -v ON_ERROR_STOP=1 -q \
   || restore_failed=1
 
 for c in $stopped; do

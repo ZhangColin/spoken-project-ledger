@@ -272,6 +272,7 @@ check '数据恢复先同步服务器环境值（本机有 .env.production 才�
 check '数据恢复用 pg_restore，只恢复 public 模式' "$RESTORE" 'pg_restore .*--schema=public|--schema=public'
 check '数据恢复可重跑覆盖（--clean --if-exists）' "$RESTORE" '--clean --if-exists'
 check '数据恢复不依赖 Replit 侧角色（--no-owner --no-privileges）' "$RESTORE" '--no-owner --no-privileges'
+check '数据恢复过滤 Replit 私有列参数 pg_attver（社区版 PG 不认识，不滤则整表建不起来）' "$RESTORE" "sed '/pg_attver/d'"
 check '数据恢复上传后校验 sha256' "$RESTORE" 'sha256sum'
 check '数据恢复的账号密码不回显（ensure-db-user 的 stdout 丢弃）' "$RESTORE" 'ensure-db-user\.sh spoken_ledger >/dev/null'
 check '附件导入在 api 容器内跑打包好的导入器' "$RESTORE_ATT" 'node dist/import-attachments\.mjs'
@@ -300,6 +301,7 @@ check '本地 MinIO 只绑回环地址' "$LOCAL_COMPOSE" '"127\.0\.0\.1:\$\{MINI
 check 'local.sh 的 init / up / restore-db / import-attachments 子命令' "$LOCAL" 'init\)|up\)|restore-db\)|import-attachments\)'
 check 'local.sh 的 api / web 子命令' "$LOCAL" 'api\)|web\)'
 check '本地恢复同样只灌 public 模式' "$LOCAL" '--schema=public'
+check '本地恢复同样过滤 pg_attver' "$LOCAL" "sed '/pg_attver/d'"
 check '前端 dev 代理 /api 到本地 API' artifacts/spoken-project-ledger/vite.config.ts "'/api'"
 check 'dev 代理保留 Host（后端同源校验比对 Origin 与 Host）' artifacts/spoken-project-ledger/vite.config.ts 'changeOrigin: false'
 

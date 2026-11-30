@@ -83,10 +83,12 @@ cmd_restore_db() {
   load_env
   local dump="${1:-prod.dump}"
   [ -f "$dump" ] || { echo "错误：找不到 $dump" >&2; exit 1; }
-  echo "== 恢复 $dump → 本地库 $POSTGRES_DB（覆盖现有数据） =="
+  echo "== 恢复 $dump → 本地库 $POSTGRES_DB（覆盖现有数据；滤掉 Replit 私有参数 pg_attver） =="
   docker exec -i "spoken-ledger-local-db-1" \
-    pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
-    --clean --if-exists --no-owner --no-privileges --schema=public < "$dump"
+    pg_restore --clean --if-exists --no-owner --no-privileges --schema=public -f - < "$dump" \
+    | sed '/pg_attver/d' \
+    | docker exec -i "spoken-ledger-local-db-1" \
+      psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -q
   echo "-- 各表行数："
   docker exec -i "spoken-ledger-local-db-1" psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atq <<'SQL'
 SELECT table_name || ': ' || (xpath('/row/c/text()', query_to_xml(format('select count(*) as c from %I', table_name), false, true, '')))[1]::text
