@@ -370,9 +370,6 @@ importers:
       '@types/node':
         specifier: 'catalog:'
         version: 25.9.9
-      minio:
-        specifier: ^8.0.7
-        version: 8.0.7
       tsx:
         specifier: 'catalog:'
         version: 4.23.15
