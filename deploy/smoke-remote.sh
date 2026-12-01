@@ -78,10 +78,11 @@ cleanup() { # 退出时删掉临时文件与临时对象（删不存在的对象
 }
 trap cleanup EXIT
 
-printf 'smoke %s\n' "$ts" > "$body"
+# 写入不带换行：读回比较经 tr -d '\n'，带换行会被转成尾部空格导致恒不相等
+printf 'smoke %s' "$ts" > "$body"
 check "签名 PUT 写入临时对象（与预签名直传同一条链路）" 200 "$(signed PUT /dev/null --data-binary "@$body" "$URL")"
 check "签名 GET 读回同一对象" 200 "$(signed GET "$out" "$URL")"
-check "读回内容与写入一致" "smoke $ts" "$(head -c 200 "$out" 2>/dev/null | tr '\n' ' ')"
+check "读回内容与写入一致" "smoke $ts" "$(head -c 200 "$out" 2>/dev/null | tr -d '\n')"
 check "签名 DELETE 删除临时对象" 204 "$(signed DELETE /dev/null "$URL")"
 check "删除后再读 → 404" 404 "$(signed GET /dev/null "$URL")"
 
