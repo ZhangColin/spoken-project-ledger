@@ -217,6 +217,8 @@ for cid in $(docker ps -aq --filter "label=com.docker.compose.project=$proj" --f
   svc=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.service"}}' "$cid")
   if ! printf '%s\n' "$defined" | grep -qx -- "$svc"; then
     echo "   移除已不在编排里的旧服务容器（服务名 $svc）"
+    # 先正常停止（留 10s 收尾）再移除；停止超时也照样移除
+    docker stop -t 10 "$cid" >/dev/null 2>&1 || true
     docker rm -f "$cid" >/dev/null
   fi
 done
