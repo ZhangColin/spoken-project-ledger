@@ -38,6 +38,10 @@ echo "== 0/7 本地前置：密钥与站点配置 =="
 DOMAIN=$(grep -m1 -E '^[[:space:]]*server_name[[:space:]]' "$CONF" | awk '{print $2}' | tr -d ';')
 CERT_NAMES=$(grep -oE '/etc/nginx/certs/spoken-ledger/[^;[:space:]]+' "$CONF" | sed 's#.*/##' | sort -u | tr '\n' ' ')
 [ -n "$DOMAIN" ] && [ -n "$CERT_NAMES" ] || { echo "错误：从 $CONF 读不出 server_name 或证书路径"; exit 1; }
+# MinIO 容器名以编排为准：STORAGE_ENDPOINT 必须写容器全名——短名（minio）是共用网络上的别名，
+# 会解析到别的项目的同名容器
+MINIO_CN=$(sed -n 's/^[[:space:]]*container_name:[[:space:]]*\(spoken-ledger-[a-z0-9-]*minio\)[[:space:]]*$/\1/p' deploy/app.compose.yml)
+[ -n "$MINIO_CN" ] || { echo "错误：从 deploy/app.compose.yml 读不出 MinIO 容器名"; exit 1; }
 
 echo "== 1/7 SSH 连通 =="
 ssh -i "$SSH_KEY" -o BatchMode=yes -o ConnectTimeout=15 "$REMOTE" true
@@ -76,7 +80,7 @@ REMOTE
 
 echo "== 3/7 远端前置检查（上传与构建之前；缺项即中止，不改任何服务器状态） =="
 ssh -i "$SSH_KEY" -o BatchMode=yes "$REMOTE" \
-  "REMOTE_DIR=$REMOTE_DIR INFRA_DIR=$INFRA_DIR DOMAIN=$DOMAIN CERT_NAMES='$CERT_NAMES' bash -s" <<'REMOTE'
+  "REMOTE_DIR=$REMOTE_DIR INFRA_DIR=$INFRA_DIR DOMAIN=$DOMAIN CERT_NAMES='$CERT_NAMES' MINIO_CN='$MINIO_CN' bash -s" <<'REMOTE'
 set -euo pipefail
 if [ "${REMOTE_DIR:0:1}" = "/" ]; then APP_PATH="$REMOTE_DIR"; else APP_PATH="$HOME/$REMOTE_DIR"; fi
 if [ "${INFRA_DIR:0:1}" = "/" ]; then INFRA_PATH="$INFRA_DIR"; else INFRA_PATH="$HOME/$INFRA_DIR"; fi
@@ -125,6 +129,14 @@ else
     echo "   ✓ STORAGE_PUBLIC_ENDPOINT 与域名一致"
   else
     echo "   ✗ STORAGE_PUBLIC_ENDPOINT（$pub_endpoint）须为 https://$DOMAIN——预签名直传依赖它"
+    bad=1
+  fi
+
+  storage_ep=$(env_value STORAGE_ENDPOINT)
+  if [ "$storage_ep" = "http://$MINIO_CN:9000" ]; then
+    echo "   ✓ STORAGE_ENDPOINT 指向 MinIO 容器 $MINIO_CN"
+  else
+    echo "   ✗ STORAGE_ENDPOINT（$storage_ep）须为 http://$MINIO_CN:9000——服务短名会解析到同网络其他项目的容器"
     bad=1
   fi
 
@@ -192,8 +204,25 @@ for f in .env.production deploy/certs; do
   [ -e "$f" ] || { echo "   ✗ 解包后 $f 丢失——立即人工排查"; exit 1; }
 done
 
-echo "-- 构建并启动 api＋web＋minio（compose 显式 name/image/container_name，重复执行不误伤其他服务容器）"
-docker compose -f deploy/app.compose.yml up -d --build
+echo "-- 构建镜像（api＋web＋minio；compose 显式 name/image/container_name，重复执行不误伤其他服务容器）"
+# 先把镜像构建好再动现网容器：构建失败时现网不受影响
+docker compose -f deploy/app.compose.yml build
+
+# 服务改名后，旧服务名下的容器仍带本项目标签、但已不在当前编排里；container_name 固定不变，
+# 不先移除的话新容器会因同名创建失败（compose 的 --remove-orphans 与创建是并发的，同样会撞）。
+# 只动同时带本项目标签与服务标签、且服务名不在当前编排里的容器；平时没有这样的容器，是空操作。
+proj=$(docker compose -f deploy/app.compose.yml config | sed -n 's/^name: //p')
+defined=$(docker compose -f deploy/app.compose.yml config --services)
+for cid in $(docker ps -aq --filter "label=com.docker.compose.project=$proj" --filter label=com.docker.compose.service); do
+  svc=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.service"}}' "$cid")
+  if ! printf '%s\n' "$defined" | grep -qx -- "$svc"; then
+    echo "   移除已不在编排里的旧服务容器（服务名 $svc）"
+    docker rm -f "$cid" >/dev/null
+  fi
+done
+
+echo "-- 启动 api＋web＋minio"
+docker compose -f deploy/app.compose.yml up -d --no-build
 
 echo "-- 共享 nginx 配置与证书经门禁安装（撞车即拒/语法门禁/失败回滚；conf.d 挂载热更）"
 "$INFRA_PATH/install-nginx-conf.sh" spoken-ledger "$PWD/deploy/nginx/spoken-ledger.conf" "$PWD/deploy/certs"

@@ -4,10 +4,15 @@
 # 三个容器只接入共享 webnet，不映射宿主端口；对外服务由共享 nginx（semgravio-nginx）
 # 反代到 web 容器。数据库不在本编排内——用共享 PostgreSQL（semgravio-pg），
 # 库/账号由 deploy/restore-db.sh 经 infra 的 ensure-db-user.sh 创建。
+#
+# 服务名必须带项目前缀并与 container_name 一致，不能用 api / minio / web 这类通用名：
+# Compose 把服务名注册成所在网络上的别名，而 webnet 是多个项目共用的——别的项目若有同名服务，
+# 按名字访问就会在两个项目的容器之间轮流分发。容器之间互相寻址一律写全名
+# （deploy/web.nginx.conf 的上游、STORAGE_ENDPOINT）。
 name: spoken-ledger
 
 services:
-  api:
+  spoken-ledger-api:
     build:
       context: ..
       dockerfile: deploy/app.Dockerfile
@@ -19,7 +24,7 @@ services:
     env_file:
       - ../.env.production
     depends_on:
-      minio:
+      spoken-ledger-minio:
         condition: service_healthy
     healthcheck:
       # 未登录访问受保护接口返回 401——服务存活的正确信号（唯一无认证端点是 login）
@@ -37,14 +42,14 @@ services:
     networks:
       - webnet
 
-  web:
+  spoken-ledger-web:
     build:
       context: ..
       dockerfile: deploy/web.Dockerfile
     image: spoken-ledger-web:latest
     container_name: spoken-ledger-web
     depends_on:
-      api:
+      spoken-ledger-api:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://127.0.0.1/"]
@@ -61,7 +66,7 @@ services:
     networks:
       - webnet
 
-  minio:
+  spoken-ledger-minio:
     # pgsty/minio 社区分支镜像（《接单吧阿里云生产迁移手册》同款），与本地同一版本。
     # 生产从 Docker Hub 上游拉：上游是多架构（服务器 ARM64）；本地那份走华为云 SWR 镜像站
     # （swr.cn-north-4.../ddn-k8s，见 local.compose.yml——镜像站只同步了 amd64，且国内网络才需要它）。

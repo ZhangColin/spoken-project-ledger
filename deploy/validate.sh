@@ -77,6 +77,14 @@ check 'compose 显式镜像名 web' "$APP" '^[[:space:]]+image: spoken-ledger-we
 check 'compose 容器名 spoken-ledger-api' "$APP" '^[[:space:]]+container_name: spoken-ledger-api$'
 check 'compose 容器名 spoken-ledger-web（即站点配置里的上游名）' "$APP" '^[[:space:]]+container_name: spoken-ledger-web$'
 check 'compose 容器名 spoken-ledger-minio' "$APP" '^[[:space:]]+container_name: spoken-ledger-minio$'
+# webnet 是多个项目共用的网络，Compose 把服务名注册成全网别名：服务名必须带项目前缀，
+# 否则会和别的项目的同名服务（api / minio / web）互相解析到对方的容器
+check 'compose 服务名带项目前缀 spoken-ledger-api' "$APP" '^  spoken-ledger-api:$'
+check 'compose 服务名带项目前缀 spoken-ledger-web' "$APP" '^  spoken-ledger-web:$'
+check 'compose 服务名带项目前缀 spoken-ledger-minio' "$APP" '^  spoken-ledger-minio:$'
+check 'compose 不用通用服务名 api / web / minio（同网络其他项目也有同名服务时，请求会在两边轮流分发）' "$APP" '^  (api|web|minio):$' invert=1
+check 'compose 服务间依赖引用全名（api 等 MinIO 就绪）' "$APP" '^      spoken-ledger-minio:$'
+check 'compose 服务间依赖引用全名（web 等 api 就绪）' "$APP" '^      spoken-ledger-api:$'
 check 'compose 仅接入 external webnet' "$APP" '^[[:space:]]+external: true$'
 check 'compose 不映射宿主端口（对外只经共享 nginx）' "$APP" '^[[:space:]]+ports:' invert=1
 check 'compose 经 env_file 注入环境值（../.env.production，相对 compose 文件解析）' "$APP" '^[[:space:]]+- \.\./\.env\.production$'
@@ -168,8 +176,15 @@ fi
 echo '== C2. web 容器内 nginx（静态＋/api＋预签名直传分派） =='
 check '容器内监听 80（TLS 在共享 nginx 终止）' "$WEB_CONF" 'listen 80;'
 check 'resolver 用 Docker 内嵌 DNS（变量 proxy_pass 重解析靠它）' "$WEB_CONF" 'resolver 127\.0\.0\.11 '
-check '/api/ 反代 api 容器 5000' "$WEB_CONF" 'set \$upstream_api http://api:5000;'
-check '存储桶路径反代 minio 容器 9000' "$WEB_CONF" 'set \$upstream_minio http://minio:9000;'
+check '/api/ 反代 api 容器 5000' "$WEB_CONF" 'set \$upstream_api http://spoken-ledger-api:5000;'
+check '存储桶路径反代 minio 容器 9000' "$WEB_CONF" 'set \$upstream_minio http://spoken-ledger-minio:9000;'
+check 'web.nginx.conf 的上游不写服务短名（短名会解析到同网络其他项目的容器）' "$WEB_CONF" 'http://(api|minio|web):' invert=1
+# 两个上游与 STORAGE_ENDPOINT 的主机名都必须是编排里的容器全名
+for h in $(printf '%s\n' "$(sed -n 's#^[[:space:]]*set \$upstream_[a-z]* http://\([^:/]*\).*#\1#p' "$WEB_CONF")" \
+                        "$(grep -m1 '^STORAGE_ENDPOINT=' "$ENVX" | sed 's#^STORAGE_ENDPOINT=http://\([^:/]*\).*#\1/' | tr -d '\r')" \
+         | grep . | sort -u); do
+  check "内部地址 $h 是编排里的容器全名" "$APP" "^[[:space:]]+container_name: $h\$"
+done
 check 'MinIO 转发不带 URI 部分（重写路径会让 SigV4 验签失败）' "$WEB_CONF" 'proxy_pass \$upstream_minio;$'
 check 'MinIO 转发请求体不落盘缓冲' "$WEB_CONF" 'proxy_request_buffering off;'
 n_host=$(grep -c 'proxy_set_header Host \$host;' "$WEB_CONF" || true)
@@ -217,6 +232,7 @@ echo '== E. 服务器环境变量模板 =='
 check '模板的 DATABASE_URL 指向共享库的 spoken_ledger' "$ENVX" '^DATABASE_URL=postgres://spoken_ledger:CHANGE_ME@semgravio-pg:5432/spoken_ledger$'
 domain=$(grep -m1 -E '^[[:space:]]*server_name[[:space:]]' "$CONF" | awk '{print $2}' | tr -d ';' | tr -d '\r')
 check "模板的 STORAGE_PUBLIC_ENDPOINT 与站点域名一致（https://$domain）" "$ENVX" "^STORAGE_PUBLIC_ENDPOINT=https://$domain$"
+check '模板的 STORAGE_ENDPOINT 指向 MinIO 容器全名（不是服务短名 minio）' "$ENVX" '^STORAGE_ENDPOINT=http://spoken-ledger-minio:9000$'
 check '模板不含任何真实密钥（只放占位值）' "$ENVX" '不放任何真实秘密值'
 check 'PRIVATE_OBJECT_DIR 不带前导斜杠（Git Bash 会把 / 开头转成 C:/Program Files/Git/...）' "$ENVX" '^PRIVATE_OBJECT_DIR=[^/]'
 check '本地环境变量模板存在' "$ENVL" '^POSTGRES_USER='
@@ -247,6 +263,8 @@ check '前置检查含共享数据库健康' "$REL" 'semgravio-pg'
 check '前置检查含数据库账号可连接' "$REL" 'psql -h semgravio-pg -U spoken_ledger'
 check '前置检查含必填环境值已填' "$REL" 'check_required APP_LOGIN_PASSWORD'
 check '前置检查含 STORAGE_PUBLIC_ENDPOINT 与域名一致' "$REL" 'STORAGE_PUBLIC_ENDPOINT'
+check '前置检查含 STORAGE_ENDPOINT 指向 MinIO 容器全名（容器名取自编排）' "$REL" 'STORAGE_ENDPOINT'
+check '发布前移除本项目内已不在编排里的旧服务容器（服务改名后同名容器会创建冲突）' "$REL" 'com\.docker\.compose\.service'
 check '前置检查含证书文件在场（文件名取自站点配置）' "$REL" 'CERT_NAMES'
 check '前置检查含门禁脚本在场' "$REL" 'install-nginx-conf\.sh'
 check '解包不覆盖现网 env 与证书（git archive 产物＋解包后现网输入复核）' "$REL" '解包后 .* 丢失'
@@ -268,6 +286,13 @@ check '冒烟断言证书链可信（系统信任库校验，不带 -k）' "$SMO
 check '冒烟断言未登录 healthz 401（API 存活信号）' "$SMOKE" '/api/healthz'
 check '冒烟断言错误凭据登录 401' "$SMOKE" '/api/auth/login'
 check '冒烟断言未签名访问存储桶 403（桶私有）' "$SMOKE" '/spoken-ledger/'
+check '冒烟断言内部地址只解析到同名容器（防与同网络其他项目撞名）' "$SMOKE" 'resolve4'
+check '冒烟按预签名直传同一条链路做签名写入与读回' "$SMOKE" 'signed PUT /dev/null --data-binary'
+check '冒烟断言读回内容与写入一致' "$SMOKE" 'signed GET "\$out"'
+check '冒烟断言签名删除与删除后 404' "$SMOKE" 'signed DELETE /dev/null'
+check '冒烟的存储凭据只经 stdin 交给 curl（不进命令行、不输出）' "$SMOKE" '-K - --aws-sigv4'
+check '冒烟的临时对象放在应用前缀之外' "$SMOKE" '/__smoke/'
+check '冒烟退出时清理临时文件与临时对象' "$SMOKE" 'trap cleanup EXIT'
 check '冒烟的域名由调用方传入（脚本内不重复写域名）' "$SMOKE" 'semgravio\.com' invert=1
 check '数据恢复经 infra 的 ensure-db-user.sh 建库建号' "$RESTORE" 'ensure-db-user\.sh spoken_ledger'
 check '数据恢复先同步服务器环境值（本机有 .env.production 才上传，同样拒绝占位值）' "$RESTORE" 'CHANGE_ME'
@@ -327,6 +352,7 @@ check '手册含证书续期方法（同名覆盖）' "$DOC" '续期'
 check '手册的入口域名与站点配置一致' "$DOC" "https://$domain"
 check '手册明确部署包不得提交 Git' "$DOC" '不得提交 Git'
 check '手册明确基础设施不由本仓部署' "$DOC" '不由本仓'
+check '手册说明容器之间按容器全名寻址（共用网络上的服务名须带项目前缀）' "$DOC" '容器全名'
 
 echo
 if [ "$fail" -eq 0 ]; then
