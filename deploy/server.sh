@@ -26,15 +26,18 @@ ssh_cmd() { ssh -i "$SSH_KEY" -o BatchMode=yes "$REMOTE" "$@"; }
 case "${1:-help}" in
   status)
     ssh_cmd "docker ps -a --format 'table {{.Names}}\t{{.Status}}' | grep -E 'spoken-ledger|semgravio-nginx|semgravio-pg' || echo '（没有相关容器）'"
-    # 证书剩余有效期（读 infra 挂载给共享 nginx 的证书副本）
-    ssh_cmd "INFRA_DIR=$INFRA_DIR bash -s" <<'REMOTE'
+    # 证书剩余有效期：看站点配置引用的那一张（门禁复制证书只增不删，换域名后旧证书还留在目录里，
+    # 不能按通配取第一张）
+    cert_name=$(grep -m1 -E '^[[:space:]]*ssl_certificate[[:space:]]' deploy/nginx/spoken-ledger.conf | awk '{print $2}' | tr -d ';' | sed 's#.*/##')
+    ssh_cmd "INFRA_DIR=$INFRA_DIR CERT_NAME='$cert_name' bash -s" <<'REMOTE'
 set -euo pipefail
 if [ "${INFRA_DIR:0:1}" = "/" ]; then INFRA_PATH="$INFRA_DIR"; else INFRA_PATH="$HOME/$INFRA_DIR"; fi
-cert=$(ls "$INFRA_PATH"/nginx/certs/spoken-ledger/*_bundle.pem 2>/dev/null | head -1 || true)
-if [ -n "$cert" ]; then
-  end=$(openssl x509 -enddate -noout -in "$cert" | cut -d= -f2)
-  echo "证书 $cert"
-  echo "  到期：$end"
+cert="$INFRA_PATH/nginx/certs/spoken-ledger/$CERT_NAME"
+if [ -f "$cert" ]; then
+  end=$(date -d "$(openssl x509 -enddate -noout -in "$cert" | cut -d= -f2)" +%s)
+  subject=$(openssl x509 -subject -noout -in "$cert" | sed -E 's/^subject=CN *= *//')
+  echo "证书 $CERT_NAME（域名 $subject）"
+  echo "  到期：$(date -u -d "@$end" '+%Y-%m-%d %H:%M UTC')，剩余 $(( (end - $(date +%s)) / 86400 )) 天"
 else
   echo "（共享 nginx 侧还没有 spoken-ledger 证书——尚未经门禁安装）"
 fi

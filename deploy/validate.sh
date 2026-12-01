@@ -281,6 +281,11 @@ check '附件导入在 api 容器内跑打包好的导入器' "$RESTORE_ATT" 'no
 check '附件导入先把备份拷进容器（docker cp）' "$RESTORE_ATT" 'docker cp'
 check '附件导入上传后校验 sha256' "$RESTORE_ATT" 'sha256sum'
 check '附件导入校验备份里有 manifest.json' "$RESTORE_ATT" 'manifest\.json'
+# 域名只写在站点配置里：脚本不得写死域名（换域名只改 conf），手册跟随 conf
+for f in "$REL" "$OPS" "$RESTORE" "$RESTORE_ATT" "$BUNDLE_SH" "$SMOKE" "$LOCAL"; do
+  check "$f 不写死域名（域名取自站点配置）" "$f" '(semgravio|siounexzhao)\.com' invert=1
+done
+check '运维入口的证书文件名取自站点配置（证书目录只增不删，不能按通配取第一张）' "$OPS" 'ssl_certificate.*deploy/nginx/spoken-ledger\.conf'
 
 echo '== H. 秘密值与大文件不入仓、不进镜像 =='
 check '.gitignore 忽略 .env' .gitignore '^\.env$'
@@ -319,6 +324,7 @@ for c in 'deploy/release\.sh' 'deploy/restore-db\.sh' 'deploy/restore-attachment
   check "手册列明：$c" "$DOC" "$c"
 done
 check '手册含证书续期方法（同名覆盖）' "$DOC" '续期'
+check '手册的入口域名与站点配置一致' "$DOC" "https://$domain"
 check '手册明确部署包不得提交 Git' "$DOC" '不得提交 Git'
 check '手册明确基础设施不由本仓部署' "$DOC" '不由本仓'
 

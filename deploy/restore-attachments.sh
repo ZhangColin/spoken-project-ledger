@@ -57,7 +57,6 @@ mkdir -p "$WORK"
 tar -xzf "$HOME/$REMOTE_NAME" -C "$WORK"
 [ -f "$WORK/manifest.json" ] || { echo "✗ 备份里没有 manifest.json"; rm -rf "$WORK"; exit 1; }
 
-docker rm -f spoken-ledger-attach-restore >/dev/null 2>&1 || true
 docker cp "$WORK" spoken-ledger-api:/tmp/attachments-export
 docker exec spoken-ledger-api node dist/import-attachments.mjs /tmp/attachments-export
 docker exec spoken-ledger-api rm -rf /tmp/attachments-export
@@ -65,4 +64,5 @@ docker exec spoken-ledger-api rm -rf /tmp/attachments-export
 rm -rf "$WORK" "$HOME/$REMOTE_NAME"
 REMOTE
 
-echo "== 完成：附件已导入服务器 MinIO。浏览器打开 https://spoken.semgravio.com 验证历史附件可打开 =="
+DOMAIN=$(grep -m1 -E '^[[:space:]]*server_name[[:space:]]' deploy/nginx/spoken-ledger.conf | awk '{print $2}' | tr -d ';')
+echo "== 完成：附件已导入服务器 MinIO。浏览器打开 https://$DOMAIN 验证历史附件可打开 =="
