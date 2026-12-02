@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Check, Eye, LockKeyhole, RefreshCw, ShieldCheck, UserRoundPlus, X } from "lucide-react";
 import "./ledger-sharing-panel.css";
 
@@ -160,6 +160,9 @@ export default function LedgerSharingPanel({ scope }: { scope: string }) {
     request: SharedOperation;
     summary: string;
   } | null>(null);
+  // Mirrors stagedOperation so the 10s poll can tell the user when it invalidated a preview.
+  const stagedRef = useRef<{ shareId: string; request: SharedOperation; summary: string } | null>(null);
+  useEffect(() => { stagedRef.current = stagedOperation; }, [stagedOperation]);
   const [busy, setBusy] = useState("");
   const [message, setMessage] = useState("");
 
@@ -178,13 +181,13 @@ export default function LedgerSharingPanel({ scope }: { scope: string }) {
         `/api/shared-ledgers/${encodeURIComponent(shareId)}/state`,
         scope,
       );
+      const staged = stagedRef.current;
+      const invalidated = !!staged && staged.shareId === shareId && staged.request.base_version !== result.revision;
       setSharedState(result);
-      setStagedOperation((staged) => (
-        staged?.shareId === shareId && staged.request.base_version !== result.revision
-          ? null
-          : staged
-      ));
-      setMessage("");
+      if (invalidated) setStagedOperation(null);
+      // Never clear the message here: doing so erased the 409 "preview rejected"
+      // notice, so a failed preview looked like a no-op.
+      if (invalidated) setMessage("共享账本已被对方更新，之前的预览已失效，请重新核对后再确认。");
       return true;
     } catch (error) {
       if (error instanceof SharingApiError && [401, 403, 404].includes(error.status)) {

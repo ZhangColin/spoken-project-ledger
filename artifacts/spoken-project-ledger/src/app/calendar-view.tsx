@@ -137,7 +137,7 @@ export default function CalendarView({ data, loading, error, stale = false, onRe
   const filteredProjects = useMemo(() => (data?.projects || []).filter(project => selection.project === "all" || project.id === selection.project), [data, selection.project]);
   const registrations = useMemo(() => {
     const days = new Map<string, CalendarTask[]>();
-    for (const task of filteredTasks) { const date = registrationDate(task); if (date) days.set(date, [...(days.get(date) || []), task]); }
+    for (const task of filteredTasks) { const date = registrationDate(task); if (date) { const bucket = days.get(date); if (bucket) bucket.push(task); else days.set(date, [task]); } }
     return days;
   }, [filteredTasks]);
   const unknownRegistrations = filteredTasks.filter(task => !registrationDate(task));
@@ -146,9 +146,25 @@ export default function CalendarView({ data, loading, error, stale = false, onRe
   const firstWeekday = (new Date(`${selection.month}-01T00:00:00Z`).getUTCDay() + 6) % 7;
   const firstGridDate = moveDay(`${selection.month}-01`, -firstWeekday);
   const calendarDays = Array.from({ length: 42 }, (_, index) => moveDay(firstGridDate, index));
-  const nodesByProject = new Map(filteredProjects.map(project => [project.id, filteredTasks.filter(task => task.project_id === project.id).map(nodeFor).sort((a, b) => (a.date || "9999").localeCompare(b.date || "9999") || a.task.title.localeCompare(b.task.title))]));
+  const nodesByProject = useMemo(() => {
+    const grouped = new Map<string, CalendarTask[]>();
+    for (const task of filteredTasks) {
+      const bucket = grouped.get(task.project_id);
+      if (bucket) bucket.push(task); else grouped.set(task.project_id, [task]);
+    }
+    return new Map(filteredProjects.map(project => [
+      project.id,
+      (grouped.get(project.id) ?? []).map(nodeFor).sort((a, b) => (a.date || "9999").localeCompare(b.date || "9999") || a.task.title.localeCompare(b.task.title)),
+    ]));
+  }, [filteredProjects, filteredTasks]);
   const dates = filteredProjects.flatMap(project => [isCalendarDate(project.start_date) ? project.start_date : registrationDate(project), project.target_end_date, project.completed_date, ...(nodesByProject.get(project.id) || []).map(node => node.date)]).filter((date): date is string => !!date && isCalendarDate(date));
-  const extent = dates.length ? [Math.min(...dates.map(dayNumber)), Math.max(...dates.map(dayNumber))] : null;
+  let extent: [number, number] | null = null;
+  if (dates.length) {
+    let lowest = Infinity;
+    let highest = -Infinity;
+    for (const date of dates) { const value = dayNumber(date); if (value < lowest) lowest = value; if (value > highest) highest = value; }
+    extent = [lowest, highest];
+  }
   const minimum = extent ? Math.max(dayNumber("0001-01-01"), extent[0] - (extent[0] === extent[1] ? 7 : 1) * DAY) : 0;
   const maximum = extent ? Math.min(dayNumber("9999-12-31"), extent[1] + (extent[0] === extent[1] ? 7 : 1) * DAY) : 0;
   const position = (date: string) => Math.max(1, Math.min(99, 1 + 98 * (dayNumber(date) - minimum) / (maximum - minimum)));
@@ -198,7 +214,7 @@ export default function CalendarView({ data, loading, error, stale = false, onRe
           {extent && (start || plannedEnd || actualEnd || dated.length > 0) && <div className="calendar-cycle-chart" aria-label={`${project.name}的日期节点`}>
             <div className="calendar-cycle-axis" aria-hidden="true"><span>项目与任务节点</span><div>{ticks.map((date, index) => <span style={{ left: `${index * 100 / (ticks.length - 1 || 1)}%` }} key={date}>{axisCrossesYear ? `${Number(date.slice(0, 4))}/${Number(date.slice(5, 7))}` : shortDate(date)}</span>)}</div></div>
             <div className="calendar-cycle-span"><span>{actualStart ? "实际进场" : observedStart ? "登记观察起点" : "起点待补"}<small>{start ? fullDate(start) : "尚无可靠起点"}</small></span><div className="calendar-project-track" aria-hidden="true">{start && plannedEnd && <i className="calendar-period calendar-period-planned" style={spanStyle(plannedEnd)} />}{start && actualEnd && <i className={`calendar-period${observedStart ? " calendar-period-observed" : ""}`} style={spanStyle(actualEnd)} />}{start && <i className="calendar-project-cap" style={{ left: `${position(start)}%` }} />}{plannedEnd && <i className="calendar-project-cap calendar-cap-planned" style={{ left: `${position(plannedEnd)}%` }} />}{actualEnd && <i className="calendar-project-cap calendar-cap-completed" style={{ left: `${position(actualEnd)}%` }} />}</div></div>
-            {dated.length > 0 && <ol className="calendar-cycle-nodes">{dated.map(node => <li key={node.task.id}><button type="button" className={`calendar-cycle-node calendar-node-${node.kind}`} aria-label={`查看日历任务：${node.task.title}`} onClick={() => onTaskOpen(node.task.id)}><span className="calendar-node-copy"><span className="calendar-node-top"><span>{node.label}</span><Status task={node.task} /></span><strong>{node.task.title}</strong><span className="calendar-node-date"><time dateTime={node.date!}>{fullDate(node.date!)}</time>{node.task.dependencies.length > 0 && <span>前序 {node.task.dependencies.length} 项</span>}</span><span className="calendar-node-registration">首次登记：{registrationDate(node.task) ? <time dateTime={registrationDate(node.task)!}>{fullDate(registrationDate(node.task)!)}</time> : "未知"}{node.task.status === "done" && !toShanghaiDate(node.task.completed_at) ? " · 完成时刻未知" : ""}</span></span><span className="calendar-node-track" style={trackStyle(node.date!)} aria-hidden="true"><i /></span></button></li>)}</ol>}
+            {dated.length > 0 && <ol className="calendar-cycle-nodes">{dated.map(node => <li key={node.task.id}><button type="button" className={`calendar-cycle-node calendar-node-${node.kind}`} aria-label={`查看日历任务：${node.task.title}`} onClick={() => onTaskOpen(node.task.id)}><span className="calendar-node-copy"><span className="calendar-node-top"><span>{node.label}</span><Status task={node.task} /></span><strong>{node.task.title}</strong><span className="calendar-node-date"><time dateTime={node.date!}>{fullDate(node.date!)}</time>{(node.task.dependencies ?? []).length > 0 && <span>前序 {(node.task.dependencies ?? []).length} 项</span>}</span><span className="calendar-node-registration">首次登记：{registrationDate(node.task) ? <time dateTime={registrationDate(node.task)!}>{fullDate(registrationDate(node.task)!)}</time> : "未知"}{node.task.status === "done" && !toShanghaiDate(node.task.completed_at) ? " · 完成时刻未知" : ""}</span></span><span className="calendar-node-track" style={trackStyle(node.date!)} aria-hidden="true"><i /></span></button></li>)}</ol>}
           </div>}
           {!start && !plannedEnd && !actualEnd && !dated.length && <p className="calendar-quiet-empty">还没有可绘制的周期日期。打开任务核对日期，或补充项目周期。</p>}
           <section className="calendar-undated-nodes" aria-label={`${project.name}的节点日期待补`}><h3>节点日期待补 <span>{undated.length}</span></h3>{undated.length > 0 ? <ul>{undated.map(node => <li key={node.task.id}><button type="button" aria-label={`查看日历任务：${node.task.title}`} onClick={() => onTaskOpen(node.task.id)}><span><strong>{node.task.title}</strong><span>{node.label}{registrationDate(node.task) ? ` · 首次登记 ${fullDate(registrationDate(node.task)!)}` : " · 首次登记日也未知"}</span></span><Status task={node.task} /><ChevronRight size={18} aria-hidden="true" /></button></li>)}</ul> : <p>全部任务已在时间轴列出，登记节点的进展日期仍可补充。</p>}</section>
