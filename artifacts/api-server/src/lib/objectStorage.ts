@@ -282,6 +282,15 @@ export class ObjectStorageService {
     await this.file(bucketName, objectName).delete({ ignoreNotFound: true });
   }
 
+  // Drops the object behind an abandoned presigned upload ticket. Unknown shapes
+  // are ignored so a purge can never delete something it did not issue.
+  async deletePendingUploadObject(objectPath: string): Promise<void> {
+    if (!INTAKE_IMAGE_PATH.test(objectPath)) return;
+    const privateDir = this.getPrivateObjectDir().replace(/\/$/, "");
+    const { bucketName, objectName } = parseObjectPath(`${privateDir}${objectPath.slice("/objects".length)}`);
+    await this.file(bucketName, objectName).delete({ ignoreNotFound: true });
+  }
+
   async verifyPrivateObject(
     objectPath: string,
     expectedBytes: Buffer,

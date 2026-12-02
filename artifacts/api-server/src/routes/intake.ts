@@ -265,7 +265,7 @@ router.post(
   (_req, res) => {
     res.status(503).json({
       error: "LOCAL_BRIDGE_UNAVAILABLE",
-      message: "原项目的本机 Codex 桥接不能用于 Replit 预览。",
+      message: "本机 Codex 桥接在当前自托管版本中不可用；请改用语音或文字录入。",
     });
   },
 );

@@ -1118,7 +1118,9 @@ export async function getDestinationConflicts(pool: ImportPool, ownerId: string)
        (SELECT count(*)::int FROM images WHERE owner_id = $1) AS images,
        (SELECT count(*)::int FROM image_recognitions WHERE owner_id = $1) AS image_recognitions,
        (SELECT count(*)::int FROM account_files WHERE owner_id = $1) AS account_files,
-       (SELECT count(*)::int FROM pending_uploads WHERE owner_id = $1) AS pending_uploads,
+       -- Abandoned upload tickets expire after the presigned URL TTL; counting them
+       -- would block a restore forever with no way for the user to clear them.
+       (SELECT count(*)::int FROM pending_uploads WHERE owner_id = $1 AND created_at > now() - interval '1 hour') AS pending_uploads,
        (SELECT count(*)::int FROM account_imports WHERE owner_id = $1) AS imports`,
     [ownerId],
   );

@@ -226,6 +226,25 @@ test("voice drafts default to Shanghai today and keep an explicitly edited date"
   assert.equal(voiceTaskDestination(cleared, today), "undated-today");
 });
 
+test("a spoken date extracted by the organizer survives the default", () => {
+  const today = "2026-11-26";
+  const extracted = defaultVoiceDraftDate({ title: "Synthetic draft", planned_date: "2026-12-02" }, today);
+  // "Today" must only be the fallback, never an override of the model's date.
+  assert.equal(extracted.planned_date, "2026-12-02");
+  assert.equal(confirmedVoiceTaskDate(extracted, today), "2026-12-02");
+  assert.equal(voiceTaskDestination(extracted, today), "planned");
+});
+
+test("voice confirmation re-stamps the project the user currently selected", async () => {
+  const voiceSource = await readFile(
+    new URL("../../spoken-project-ledger/src/app/voice-task-capture.tsx", import.meta.url),
+    "utf8",
+  );
+  // The select stays editable after organizing, so confirming must use the current
+  // selection rather than the project the organizer was told earlier.
+  assert.match(voiceSource, /project_id: selectedProjectId \|\| task\.project_id/);
+});
+
 test("Today view keeps hold-to-speak and loads provider settings from the authenticated account", async () => {
   const voiceSource = await readFile(
     new URL("../../spoken-project-ledger/src/app/voice-task-capture.tsx", import.meta.url),

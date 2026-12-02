@@ -216,21 +216,23 @@ export function defaultVoiceDraftDate<T extends { planned_date: string | null }>
 ): T & VoiceDateDraft {
   return {
     ...task,
-    planned_date: today ?? task.planned_date,
+    // The organizer's extracted date wins; "today" is only the fallback, so a
+    // spoken date ("下周三") is not silently replaced by the current day.
+    planned_date: task.planned_date ?? today,
     dateEdited: false,
   };
 }
 
 export function confirmedVoiceTaskDate(task: VoiceDateDraft, today: string | null): string {
   if (task.dateEdited) return task.planned_date ?? "";
-  return today ?? task.planned_date ?? "";
+  return task.planned_date ?? today ?? "";
 }
 
 export function voiceTaskDestination(
   task: VoiceDateDraft,
   today: string | null,
 ): "today" | "planned" | "undated-today" {
-  const date = task.dateEdited ? task.planned_date : today ?? task.planned_date;
+  const date = task.dateEdited ? task.planned_date : task.planned_date ?? today;
   if (!date) return "undated-today";
   return date === today ? "today" : "planned";
 }

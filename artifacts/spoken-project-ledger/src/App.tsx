@@ -54,7 +54,7 @@ function LoginWall({ onLogin }: { onLogin: () => void }) {
           : status === 429
             ? "登录尝试过多，请稍后重试。"
             : status === 503
-              ? "登录尚未配置或现有账号绑定需要处理。请按自托管设置说明检查 Replit Secrets。"
+              ? "登录尚未配置或账号绑定需要处理。请检查服务器 .env.production 里的 APP_LOGIN_USERNAME 与 APP_LOGIN_PASSWORD。"
               : "登录暂时不可用，请稍后重试。",
       );
     } finally {

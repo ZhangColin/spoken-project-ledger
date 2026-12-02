@@ -564,7 +564,10 @@ export default function VoiceTaskCapture({
     const changes: VoiceChange[] = included.map((task) => ({
       type: "create",
       values: {
-        project_id: task.project_id,
+        // The project select stays editable after organizing, so the confirmed
+        // destination must follow what the user sees now rather than the project
+        // the organizer was told earlier.
+        project_id: selectedProjectId || task.project_id,
         title: task.title.trim(),
         next_action: task.next_action.trim(),
         status: "todo",

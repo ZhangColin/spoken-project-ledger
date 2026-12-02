@@ -55,6 +55,22 @@ router.post(
       if (!objectPath.startsWith("/objects/")) {
         throw new Error("Generated object path is outside private storage.");
       }
+      // Tickets whose presigned URL has long expired are abandoned uploads: drop the
+      // rows and their objects so private storage cannot grow without bound and a
+      // stale ticket cannot block an account-backup import forever.
+      try {
+        const expired = await pool.query<{ object_path: string }>(
+          `DELETE FROM pending_uploads
+           WHERE owner_id = $1 AND created_at < now() - interval '1 hour'
+           RETURNING object_path`,
+          [res.locals.userId],
+        );
+        for (const row of expired.rows) {
+          await objectStorage.deletePendingUploadObject(row.object_path).catch(() => undefined);
+        }
+      } catch {
+        // A failed sweep must never stop the upload itself.
+      }
       await pool.query(
         `INSERT INTO pending_uploads (owner_id, object_path, file_name, byte_size, mime_type)
          VALUES ($1, $2, $3, $4, $5)`,
