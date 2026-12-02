@@ -226,6 +226,21 @@ export async function commitOperation(
         [userId, verifiedImage.objectPath],
       );
     }
+    // Keep full snapshots only for the newest few operations: undo only ever
+    // targets the latest one, and the detail endpoint fetches a single receipt.
+    // Without pruning the table grew by two whole ledgers per save, forever.
+    await client.query(
+      `UPDATE operations
+       SET receipt = receipt - 'before' - 'after'
+       WHERE owner_id = $1
+         AND operation_id <> $2
+         AND (receipt ? 'before' OR receipt ? 'after')
+         AND operation_id NOT IN (
+           SELECT operation_id FROM operations
+           WHERE owner_id = $1 ORDER BY created_at DESC LIMIT 5
+         )`,
+      [userId, request.operation_id],
+    );
     await client.query("COMMIT");
     return receipt;
   } catch (error) {
@@ -246,7 +261,20 @@ export async function listOperations(userId: string, limit = 50): Promise<Record
      WHERE owner_id = $1 ORDER BY created_at DESC LIMIT $2`,
     [userId, Math.min(Math.max(limit, 1), 100)],
   );
-  return result.rows.map((row) => row.receipt);
+  // Each receipt used to carry two complete ledger snapshots. Sending that for
+  // every history row made one load ~10MB on a few hundred tasks; the single
+  // receipt endpoint still returns them for the expanded detail view.
+  return result.rows.map((row) => omitSnapshots(row.receipt));
+}
+
+function omitSnapshots(receipt: Record<string, unknown>): Record<string, unknown> {
+  if (!receipt) return receipt;
+  const { before, after } = receipt;
+  if (before === undefined && after === undefined) return receipt;
+  const compact = { ...receipt };
+  delete compact.before;
+  delete compact.after;
+  return compact;
 }
 
 export async function findOperation(

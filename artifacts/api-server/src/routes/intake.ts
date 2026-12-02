@@ -293,11 +293,16 @@ router.get(
     response.headers.forEach((value, key) => res.setHeader(key, value));
     res.setHeader("Cache-Control", "private, no-store");
     res.setHeader("Content-Disposition", "inline");
-    if (response.body) {
-      Readable.fromWeb(response.body as ReadableStream<Uint8Array>).pipe(res);
-    } else {
+    if (!response.body) {
       res.end();
+      return;
     }
+    const stream = Readable.fromWeb(response.body as ReadableStream<Uint8Array>);
+    // pipe() does not forward source errors: without an "error" listener an S3 read
+    // failure would be an uncaught event and take down the single API process.
+    stream.on("error", () => { res.destroy(); });
+    res.on("close", () => { stream.destroy(); });
+    stream.pipe(res);
   }),
 );
 
@@ -309,6 +314,16 @@ router.use((error: unknown, _req: Parameters<RequestHandler>[0], res: Parameters
   }
   if (error instanceof ObjectNotFoundError) {
     res.status(404).json({ error: "OBJECT_NOT_FOUND", message: "图片文件不存在。" });
+    return;
+  }
+  if (error instanceof multer.MulterError) {
+    const tooLarge = error.code === "LIMIT_FILE_SIZE";
+    res.status(tooLarge ? 413 : 400).json({
+      error: tooLarge ? "VISION_IMAGE_TOO_LARGE" : "VISION_UPLOAD_LIMIT",
+      message: tooLarge
+        ? `图片超过 ${Math.round(MAX_IMAGE_BYTES / 1000)}KB 上限，请压缩后再试。`
+        : "图片上传字段过多或类型不符合要求。",
+    });
     return;
   }
   res.status(500).json({ error: "INTERNAL_ERROR", message: "图片录入请求暂时无法完成。" });

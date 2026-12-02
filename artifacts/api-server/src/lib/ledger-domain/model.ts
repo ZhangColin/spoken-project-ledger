@@ -17,6 +17,8 @@ const intakeFields=['item_type','event_status','event_date','start_at','fact_dat
 // A prerequisite is released when it is finished OR explicitly cancelled.
 // Treating "cancelled" as still-blocking made every dependent unreachable.
 const releasedDependency=(data:Ledger,id:string)=>{const status=data.tasks.find(d=>d.id===id)?.status;return status==='done'||status==='cancelled'};
+// Same predicate when the caller already holds an id index (hot loops over all tasks).
+const releasedIn=(byId:Map<string,Task>,id:string)=>{const status=byId.get(id)?.status;return status==='done'||status==='cancelled'};
 const validInstant=(value:unknown):value is string=>typeof value==='string'&&isCalendarDate(value.slice(0,10))&&/^\d{4}-\d{2}-\d{2}T/.test(value)&&/(Z|[+-]\d{2}:\d{2})$/.test(value)&&Number.isFinite(Date.parse(value));
 const shanghaiDate=(value:string)=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(value));
 function intakeValues(values:Record<string,unknown>){
@@ -57,6 +59,7 @@ function validate(data:Ledger){
   if(p.start_date&&((p.target_end_date&&p.target_end_date<p.start_date)||(p.completed_date&&p.completed_date<p.start_date)))throw new AppError(400,'DATE_ORDER','项目计划结束日和实际完成日不能早于进场日');
  }
  const ids=new Set(data.tasks.map(t=>t.id)); if(ids.size!==data.tasks.length)throw new AppError(400,'DUPLICATE_ID','任务ID重复');
+ const taskById=new Map(data.tasks.map(t=>[t.id,t] as const));
  for(const t of data.tasks){
   intakeValues(t as unknown as Record<string,unknown>);
   if(t.event_date&&t.start_at&&shanghaiDate(t.start_at)!==t.event_date||t.fact_date&&t.fact_at&&shanghaiDate(t.fact_at)!==t.fact_date)throw new AppError(400,'DATE_CONFLICT','日期与时间须属于同一个上海自然日');
@@ -66,9 +69,30 @@ function validate(data:Ledger){
   if(!['todo','doing','waiting','blocked','done','cancelled'].includes(t.status))throw new AppError(400,'STATUS','状态无效');
   for(const d of t.dependencies)if(!ids.has(d))throw new AppError(400,'DEPENDENCY','前序任务不存在');
   if(t.parent_id&&!ids.has(t.parent_id))throw new AppError(400,'PARENT','父任务不存在');
-  const walk=(id:string,path:Set<string>)=>{if(path.has(id))throw new AppError(400,'CYCLE','依赖或子任务不能成环');const p=new Set(path).add(id);const n=data.tasks.find(x=>x.id===id)!;for(const dep of [...n.dependencies,...(n.parent_id?[n.parent_id]:[])])walk(dep,p)}; walk(t.id,new Set());
-  if(['done','doing','waiting'].includes(t.status)&&t.dependencies.some(id=>!releasedDependency(data,id)))throw new AppError(409,'BLOCKED','前序任务尚未完成，不能开始、等待或完成此任务',{task_id:t.id});
+  if(['done','doing','waiting'].includes(t.status)&&t.dependencies.some(id=>!releasedIn(taskById,id)))throw new AppError(409,'BLOCKED','前序任务尚未完成，不能开始、等待或完成此任务',{task_id:t.id});
   if(t.status==='waiting'&&!t.waiting_for)throw new AppError(400,'WAITING','请填写等待对象');
+ }
+ // Cycle detection runs once over the whole graph: O(V+E) and iterative, so a deep
+ // chain cannot overflow the stack and a diamond graph cannot explode into 2^depth.
+ // (It used to walk per task with Set copies and an O(N) find per step.)
+ {
+  const WHITE=0,GREY=1,BLACK=2,colours=new Map<string,number>();
+  const outgoing=(id:string)=>{const node=taskById.get(id);return node?[...node.dependencies,...(node.parent_id?[node.parent_id]:[])]:[]};
+  for(const root of taskById.keys()){
+   if((colours.get(root)??WHITE)!==WHITE)continue;
+   colours.set(root,GREY);
+   const stack:Array<{id:string;edges:string[];next:number}>=[{id:root,edges:outgoing(root),next:0}];
+   while(stack.length){
+    const frame=stack[stack.length-1];
+    if(frame.next>=frame.edges.length){colours.set(frame.id,BLACK);stack.pop();continue;}
+    const child=frame.edges[frame.next++];
+    if(!taskById.has(child))continue;
+    const state=colours.get(child)??WHITE;
+    if(state===GREY)throw new AppError(400,'CYCLE','依赖或子任务不能成环');
+    if(state===BLACK)continue;
+    colours.set(child,GREY);stack.push({id:child,edges:outgoing(child),next:0});
+   }
+  }
  }
  for(const d of data.documents){if(!data.projects.some(p=>p.id===d.project_id)|| (d.task_id&&(!ids.has(d.task_id)||data.tasks.find(t=>t.id===d.task_id)?.project_id!==d.project_id)))throw new AppError(400,'DOCUMENT','文件项目或任务不存在，或任务不属于此项目');if(!d.versions.some(v=>v.id===d.current_version)||d.accepted_version&&!d.versions.some(v=>v.id===d.accepted_version))throw new AppError(400,'DOCUMENT','文件版本不存在');}
 }
@@ -141,7 +165,8 @@ export function applyChanges(current:Ledger,changes:Change[],now:string,occurred
   if(blockers.length)throw new AppError(409,'BLOCKED','原前序任务尚未完成，不能通过修改依赖跳过',{task_id:id,blocking_dependency_ids:blockers});
  }
  // A released prerequisite makes the next action available; it never completes it.
- for(const t of data.tasks){if(t.status==='blocked'&&t.dependencies.length&&t.dependencies.every(id=>releasedDependency(data,id))){t.status=t.waiting_for?'waiting':'todo';t.version++;t.updated_at=now;effective.push({type:'update',id:t.id,values:{status:t.status}})}else if(t.status==='todo'&&t.dependencies.some(id=>!releasedDependency(data,id))){t.status='blocked';t.version++;t.updated_at=now;effective.push({type:'update',id:t.id,values:{status:'blocked'}})}}
+ const releasedById=new Map(data.tasks.map(t=>[t.id,t] as const));
+ for(const t of data.tasks){if(t.status==='blocked'&&t.dependencies.length&&t.dependencies.every(id=>releasedIn(releasedById,id))){t.status=t.waiting_for?'waiting':'todo';t.version++;t.updated_at=now;effective.push({type:'update',id:t.id,values:{status:t.status}})}else if(t.status==='todo'&&t.dependencies.some(id=>!releasedIn(releasedById,id))){t.status='blocked';t.version++;t.updated_at=now;effective.push({type:'update',id:t.id,values:{status:'blocked'}})}}
  validate(data);
  for(const task of data.tasks){const identity=eventIdentity(task);if(!identity?.location)continue;const previous=current.tasks.find(t=>t.id===task.id);if(previous&&JSON.stringify(eventIdentity(previous))===JSON.stringify(identity))continue;const candidate=data.tasks.find(other=>{if(other.id===task.id)return false;const key=eventIdentity(other);return key&&key.date===identity.date&&key.location===identity.location&&(key.start===null||identity.start===null||key.start===identity.start);});if(candidate)throw new AppError(409,'DUPLICATE_EVENT','已有相同日期、时间和地点的预约，请核对现有事项',{candidate});}
  return {data,effective};

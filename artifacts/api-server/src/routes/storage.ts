@@ -165,11 +165,16 @@ async function pipeObject(
     res.setHeader("Cache-Control", "private, no-store");
     res.setHeader("Content-Disposition", "inline");
   }
-  if (response.body) {
-    Readable.fromWeb(response.body as ReadableStream<Uint8Array>).pipe(res);
-  } else {
+  if (!response.body) {
     res.end();
+    return;
   }
+  const stream = Readable.fromWeb(response.body as ReadableStream<Uint8Array>);
+  // pipe() does not forward source errors; an unhandled 'error' event would crash
+  // the single API process when MinIO fails mid-transfer.
+  stream.on("error", () => { res.destroy(); });
+  res.on("close", () => { stream.destroy(); });
+  stream.pipe(res);
 }
 
 export default router;

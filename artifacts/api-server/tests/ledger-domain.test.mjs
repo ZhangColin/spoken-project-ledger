@@ -153,3 +153,47 @@ test("preview still reports a duplicate inside the target project", () => {
   assert.equal(result.changes.length, 0);
   assert.match(result.summary, /已有相同任务/);
 });
+
+test("a deep dependency chain validates without overflowing the stack", () => {
+  const tasks = [];
+  for (let i = 0; i < 2000; i += 1) {
+    tasks.push(task({ id: `t${i}`, title: `T${i}`, dependencies: i === 0 ? [] : [`t${i - 1}`] }));
+  }
+  const applied = applyChanges(
+    ledger(tasks),
+    [{ type: "update", id: "t0", values: { next_action: "下一步" } }],
+    instant,
+    instant,
+  );
+  assert.equal(applied.data.tasks.length, 2000);
+});
+
+test("a wide diamond dependency graph validates in linear time", () => {
+  // 24 layers of two mutually cross-linked nodes: the old per-task walk expanded
+  // this into 2^24 paths, the single colour-marked DFS stays linear.
+  const tasks = [task({ id: "a0", title: "A0" }), task({ id: "b0", title: "B0" })];
+  for (let layer = 1; layer < 24; layer += 1) {
+    const previous = [`a${layer - 1}`, `b${layer - 1}`];
+    tasks.push(task({ id: `a${layer}`, title: `A${layer}`, dependencies: previous }));
+    tasks.push(task({ id: `b${layer}`, title: `B${layer}`, dependencies: previous }));
+  }
+  const applied = applyChanges(
+    ledger(tasks),
+    [{ type: "update", id: "a0", values: { next_action: "下一步" } }],
+    instant,
+    instant,
+  );
+  assert.equal(applied.data.tasks.length, 48);
+});
+
+test("a dependency cycle is still rejected", () => {
+  const data = ledger([
+    task({ id: "a", title: "A", dependencies: ["b"] }),
+    task({ id: "b", title: "B", dependencies: ["a"] }),
+  ]);
+  const error = rejection(() =>
+    applyChanges(data, [{ type: "update", id: "a", values: { next_action: "x" } }], instant, instant),
+  );
+  assert.ok(error instanceof AppError);
+  assert.equal(error.code, "CYCLE");
+});
