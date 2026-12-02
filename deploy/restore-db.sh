@@ -22,6 +22,8 @@ cd "$(dirname "$0")/.."
 SERVER_HOST="${SERVER_HOST:-3.70.172.160}"
 SERVER_USER="${SERVER_USER:-ubuntu}"
 SSH_KEY="${SSH_KEY:-$HOME/ssh/semgravio-eu-1.pem}"
+# shellcheck source=deploy/ssh-lib.sh
+. "$(dirname "$0")/ssh-lib.sh"
 REMOTE_DIR="${REMOTE_DIR:-spoken-ledger}"
 INFRA_DIR="${INFRA_DIR:-semgravio-infra}"
 REMOTE="${SERVER_USER}@${SERVER_HOST}"
@@ -37,19 +39,19 @@ LOCAL_SHA=$(sha256sum "$DUMP" 2>/dev/null | cut -d' ' -f1 || shasum -a 256 "$DUM
 echo "   $DUMP：$(( LOCAL_SIZE / 1048576 )) MB，sha256 ${LOCAL_SHA:0:16}…"
 
 echo "== 2/5 SSH 连通＋同步服务器环境值（本机有 .env.production 才上传，没有则用服务器上现有的） =="
-ssh -i "$SSH_KEY" -o BatchMode=yes -o ConnectTimeout=15 "$REMOTE" true
+"$SSH_CMD" -i "$SSH_KEY_ARG" -o BatchMode=yes -o ConnectTimeout=15 "$REMOTE" true
 if [ -f .env.production ]; then
   if grep -v '^[[:space:]]*#' .env.production | grep -q 'CHANGE_ME'; then
     echo "错误：本机 .env.production 还含占位值 CHANGE_ME——先填好再跑" >&2
     exit 1
   fi
-  ssh -i "$SSH_KEY" -o BatchMode=yes "$REMOTE" "REMOTE_DIR=$REMOTE_DIR bash -s" <<'REMOTE'
+  "$SSH_CMD" -i "$SSH_KEY_ARG" -o BatchMode=yes "$REMOTE" "REMOTE_DIR=$REMOTE_DIR bash -s" <<'REMOTE'
 set -euo pipefail
 if [ "${REMOTE_DIR:0:1}" = "/" ]; then APP_PATH="$REMOTE_DIR"; else APP_PATH="$HOME/$REMOTE_DIR"; fi
 mkdir -p "$APP_PATH"
 REMOTE
-  scp -q -i "$SSH_KEY" .env.production "$REMOTE:$REMOTE_DIR/.env.production"
-  ssh -i "$SSH_KEY" -o BatchMode=yes "$REMOTE" "REMOTE_DIR=$REMOTE_DIR bash -s" <<'REMOTE'
+  "$SCP_CMD" -q -i "$SSH_KEY_ARG" .env.production "$REMOTE:$REMOTE_DIR/.env.production"
+  "$SSH_CMD" -i "$SSH_KEY_ARG" -o BatchMode=yes "$REMOTE" "REMOTE_DIR=$REMOTE_DIR bash -s" <<'REMOTE'
 set -euo pipefail
 if [ "${REMOTE_DIR:0:1}" = "/" ]; then APP_PATH="$REMOTE_DIR"; else APP_PATH="$HOME/$REMOTE_DIR"; fi
 chmod 600 "$APP_PATH/.env.production"
@@ -60,7 +62,7 @@ else
 fi
 
 echo "-- 远端前置检查"
-ssh -i "$SSH_KEY" -o BatchMode=yes "$REMOTE" \
+"$SSH_CMD" -i "$SSH_KEY_ARG" -o BatchMode=yes "$REMOTE" \
   "REMOTE_DIR=$REMOTE_DIR INFRA_DIR=$INFRA_DIR bash -s" <<'REMOTE'
 set -euo pipefail
 if [ "${REMOTE_DIR:0:1}" = "/" ]; then APP_PATH="$REMOTE_DIR"; else APP_PATH="$HOME/$REMOTE_DIR"; fi
@@ -85,19 +87,19 @@ fi
 REMOTE
 
 echo "== 3/5 上传 dump（服务器上已有内容一致的副本则跳过） =="
-REMOTE_SHA=$(ssh -i "$SSH_KEY" -o BatchMode=yes "$REMOTE" "sha256sum \"\$HOME/$DUMP_NAME\" 2>/dev/null | cut -d' ' -f1 || true")
+REMOTE_SHA=$("$SSH_CMD" -i "$SSH_KEY_ARG" -o BatchMode=yes "$REMOTE" "sha256sum \"\$HOME/$DUMP_NAME\" 2>/dev/null | cut -d' ' -f1 || true")
 if [ "$REMOTE_SHA" = "$LOCAL_SHA" ]; then
   echo "   服务器上已有同一份 dump，跳过上传"
 else
   echo "   上传中（约 $(( LOCAL_SIZE / 1048576 )) MB）…"
-  scp -q -i "$SSH_KEY" -o ServerAliveInterval=30 -o ServerAliveCountMax=6 "$DUMP" "$REMOTE:$DUMP_NAME"
-  REMOTE_SHA=$(ssh -i "$SSH_KEY" -o BatchMode=yes "$REMOTE" "sha256sum \"\$HOME/$DUMP_NAME\" | cut -d' ' -f1")
+  "$SCP_CMD" -q -i "$SSH_KEY_ARG" -o ServerAliveInterval=30 -o ServerAliveCountMax=6 "$DUMP" "$REMOTE:$DUMP_NAME"
+  REMOTE_SHA=$("$SSH_CMD" -i "$SSH_KEY_ARG" -o BatchMode=yes "$REMOTE" "sha256sum \"\$HOME/$DUMP_NAME\" | cut -d' ' -f1")
   [ "$REMOTE_SHA" = "$LOCAL_SHA" ] || { echo "错误：上传后校验不一致（服务器 ${REMOTE_SHA:0:16}… ≠ 本地 ${LOCAL_SHA:0:16}…），重跑本脚本"; exit 1; }
   echo "   ✓ 上传完成，sha256 一致"
 fi
 
 echo "== 4/5 服务器：建库建号 → 恢复 =="
-ssh -i "$SSH_KEY" -o BatchMode=yes "$REMOTE" \
+"$SSH_CMD" -i "$SSH_KEY_ARG" -o BatchMode=yes "$REMOTE" \
   "REMOTE_DIR=$REMOTE_DIR INFRA_DIR=$INFRA_DIR DUMP_NAME=$DUMP_NAME bash -s" <<'REMOTE'
 set -euo pipefail
 if [ "${REMOTE_DIR:0:1}" = "/" ]; then APP_PATH="$REMOTE_DIR"; else APP_PATH="$HOME/$REMOTE_DIR"; fi

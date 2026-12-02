@@ -27,6 +27,8 @@ cd "$(dirname "$0")/.."
 SERVER_HOST="${SERVER_HOST:-3.70.172.160}"
 SERVER_USER="${SERVER_USER:-ubuntu}"
 SSH_KEY="${SSH_KEY:-$HOME/ssh/semgravio-eu-1.pem}"
+# shellcheck source=deploy/ssh-lib.sh
+. "$(dirname "$0")/ssh-lib.sh"
 REMOTE_DIR="${REMOTE_DIR:-spoken-ledger}"
 INFRA_DIR="${INFRA_DIR:-semgravio-infra}"
 REMOTE="${SERVER_USER}@${SERVER_HOST}"
@@ -44,10 +46,10 @@ MINIO_CN=$(sed -n 's/^[[:space:]]*container_name:[[:space:]]*\(spoken-ledger-[a-
 [ -n "$MINIO_CN" ] || { echo "错误：从 deploy/app.compose.yml 读不出 MinIO 容器名"; exit 1; }
 
 echo "== 1/7 SSH 连通 =="
-ssh -i "$SSH_KEY" -o BatchMode=yes -o ConnectTimeout=15 "$REMOTE" true
+"$SSH_CMD" -i "$SSH_KEY_ARG" -o BatchMode=yes -o ConnectTimeout=15 "$REMOTE" true
 
 echo "== 2/7 同步服务器一次性输入（本机有才上传；没有则沿用服务器上现有的） =="
-ssh -i "$SSH_KEY" -o BatchMode=yes "$REMOTE" "REMOTE_DIR=$REMOTE_DIR bash -s" <<'REMOTE'
+"$SSH_CMD" -i "$SSH_KEY_ARG" -o BatchMode=yes "$REMOTE" "REMOTE_DIR=$REMOTE_DIR bash -s" <<'REMOTE'
 set -euo pipefail
 if [ "${REMOTE_DIR:0:1}" = "/" ]; then APP_PATH="$REMOTE_DIR"; else APP_PATH="$HOME/$REMOTE_DIR"; fi
 mkdir -p "$APP_PATH/deploy/certs"
@@ -57,18 +59,18 @@ if [ -f .env.production ]; then
     echo "错误：本机 .env.production 还含占位值 CHANGE_ME——先填好，免得把服务器上可用的环境值覆盖成模板" >&2
     exit 1
   fi
-  scp -q -i "$SSH_KEY" .env.production "$REMOTE:$REMOTE_DIR/.env.production"
+  "$SCP_CMD" -q -i "$SSH_KEY_ARG" .env.production "$REMOTE:$REMOTE_DIR/.env.production"
   echo "   ✓ 已上传 .env.production"
 else
   echo "   本机没有 .env.production，沿用服务器上现有的"
 fi
 if ls deploy/certs/* >/dev/null 2>&1; then
-  scp -q -i "$SSH_KEY" deploy/certs/* "$REMOTE:$REMOTE_DIR/deploy/certs/"
+  "$SCP_CMD" -q -i "$SSH_KEY_ARG" deploy/certs/* "$REMOTE:$REMOTE_DIR/deploy/certs/"
   echo "   ✓ 已上传 deploy/certs/：$(ls deploy/certs | tr '\n' ' ')"
 else
   echo "   本机 deploy/certs/ 为空，沿用服务器上现有的"
 fi
-ssh -i "$SSH_KEY" -o BatchMode=yes "$REMOTE" "REMOTE_DIR=$REMOTE_DIR bash -s" <<'REMOTE'
+"$SSH_CMD" -i "$SSH_KEY_ARG" -o BatchMode=yes "$REMOTE" "REMOTE_DIR=$REMOTE_DIR bash -s" <<'REMOTE'
 set -euo pipefail
 if [ "${REMOTE_DIR:0:1}" = "/" ]; then APP_PATH="$REMOTE_DIR"; else APP_PATH="$HOME/$REMOTE_DIR"; fi
 if [ -f "$APP_PATH/.env.production" ]; then chmod 600 "$APP_PATH/.env.production"; fi
@@ -79,7 +81,7 @@ fi
 REMOTE
 
 echo "== 3/7 远端前置检查（上传与构建之前；缺项即中止，不改任何服务器状态） =="
-ssh -i "$SSH_KEY" -o BatchMode=yes "$REMOTE" \
+"$SSH_CMD" -i "$SSH_KEY_ARG" -o BatchMode=yes "$REMOTE" \
   "REMOTE_DIR=$REMOTE_DIR INFRA_DIR=$INFRA_DIR DOMAIN=$DOMAIN CERT_NAMES='$CERT_NAMES' MINIO_CN='$MINIO_CN' bash -s" <<'REMOTE'
 set -euo pipefail
 if [ "${REMOTE_DIR:0:1}" = "/" ]; then APP_PATH="$REMOTE_DIR"; else APP_PATH="$HOME/$REMOTE_DIR"; fi
@@ -181,16 +183,21 @@ if [ "${SKIP_BUILD:-0}" = "1" ]; then
   [ -n "$BUNDLE" ] || { echo "错误：dist/ 没有现成包；去掉 SKIP_BUILD 全新打包，或先跑 deploy/build-bundle.sh"; exit 1; }
   echo "复用现有包：$BUNDLE"
 else
-  BUNDLE=$(deploy/build-bundle.sh | tee /dev/stderr | tail -n 1)
-  [ -n "$BUNDLE" ] || exit 1
+  # 不经过 tee /dev/stderr：Git Bash 的 MSYS 环境里 /dev/stderr 可能打不开
+  # （tee: /dev/stderr: No such file or directory），那样整条发布链路会在打包阶段断掉。
+  # 这里先把输出收下来，再把进度回显到 stderr、只把末行（包路径）留给 stdout。
+  bundle_output=$(deploy/build-bundle.sh)
+  printf '%s\n' "$bundle_output" >&2
+  BUNDLE=$(printf '%s\n' "$bundle_output" | tail -n 1)
+  [ -n "$BUNDLE" ] || { echo "错误：打包脚本没有输出包路径"; exit 1; }
 fi
 BASENAME=$(basename "$BUNDLE")
 
 echo "== 5/7 上传（$(du -h "$BUNDLE" | cut -f1) → $REMOTE） =="
-scp -q -i "$SSH_KEY" "$BUNDLE" "$REMOTE:"
+"$SCP_CMD" -q -i "$SSH_KEY_ARG" "$BUNDLE" "$REMOTE:"
 
 echo "== 6/7 服务器：解包 → 构建启动 → 门禁安装 → 就绪等待 → 冒烟 =="
-ssh -i "$SSH_KEY" -o BatchMode=yes "$REMOTE" \
+"$SSH_CMD" -i "$SSH_KEY_ARG" -o BatchMode=yes "$REMOTE" \
   "BUNDLE_FN=$BASENAME REMOTE_DIR=$REMOTE_DIR INFRA_DIR=$INFRA_DIR DOMAIN=$DOMAIN bash -s" <<'REMOTE'
 set -euo pipefail
 if [ "${REMOTE_DIR:0:1}" = "/" ]; then cd "$REMOTE_DIR"; else cd "$HOME/$REMOTE_DIR"; fi

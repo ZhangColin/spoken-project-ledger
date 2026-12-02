@@ -15,13 +15,15 @@ cd "$(dirname "$0")/.."
 SERVER_HOST="${SERVER_HOST:-3.70.172.160}"
 SERVER_USER="${SERVER_USER:-ubuntu}"
 SSH_KEY="${SSH_KEY:-$HOME/ssh/semgravio-eu-1.pem}"
+# shellcheck source=deploy/ssh-lib.sh
+. "$(dirname "$0")/ssh-lib.sh"
 REMOTE_DIR="${REMOTE_DIR:-spoken-ledger}"
 INFRA_DIR="${INFRA_DIR:-semgravio-infra}"
 REMOTE="${SERVER_USER}@${SERVER_HOST}"
 
 usage() { sed -n '2,14p' "$0"; }
 
-ssh_cmd() { ssh -i "$SSH_KEY" -o BatchMode=yes "$REMOTE" "$@"; }
+ssh_cmd() { "$SSH_CMD" -i "$SSH_KEY_ARG" -o BatchMode=yes "$REMOTE" "$@"; }
 
 case "${1:-help}" in
   status)
@@ -46,7 +48,7 @@ REMOTE
   logs)
     svc="${2:-api}"
     case "$svc" in api|web|minio) ;; *) echo "未知服务：$svc（api|web|minio）" >&2; exit 64 ;; esac
-    ssh -i "$SSH_KEY" "$REMOTE" "docker logs -f --tail=200 spoken-ledger-$svc"
+    "$SSH_CMD" -i "$SSH_KEY_ARG" "$REMOTE" "docker logs -f --tail=200 spoken-ledger-$svc"
     ;;
   restart)
     ssh_cmd "docker restart spoken-ledger-web spoken-ledger-api"
@@ -65,7 +67,7 @@ REMOTE
     ssh_cmd "docker exec semgravio-pg pg_dump -U spoken_ledger -d spoken_ledger -Fc > \"\$HOME/$out\" && ls -lh \"\$HOME/$out\""
     ;;
   sh)
-    ssh -i "$SSH_KEY" -t "$REMOTE"
+    "$SSH_CMD" -i "$SSH_KEY_ARG" -t "$REMOTE"
     ;;
   help)
     usage
