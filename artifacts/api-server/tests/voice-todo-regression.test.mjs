@@ -92,7 +92,10 @@ test("voice confirmation still uses the existing save, idempotency, and read-bac
   assert.match(ledgerSource, /onConfirm=\{\(changes, rawText, baseVersion\) => saveChanges\(changes, rawText, baseVersion\)\}/);
   assert.match(ledgerSource, /function saveChanges\(/);
   assert.match(ledgerSource, /async function submitOperation\(/);
-  assert.match(ledgerSource, /await verifyOperation\(request\.operation_id, response,ticket\)/);
+  assert.match(ledgerSource, /async function submitOperation\(request: OperationRequest, clearTextDraft = true\)/);
+  assert.match(ledgerSource, /await verifyOperation\(request\.operation_id, response,ticket,clearTextDraft\)/);
+  // A manual save (checkbox, editor, settings) must not wipe the dictation draft.
+  assert.match(ledgerSource, /confirmed: true \}, false\);/);
   assert.match(ledgerSource, /status === "done" \? "todo" : "done"/);
   assert.match(ledgerSource, /"todo", "doing", "blocked"/);
   assert.match(ledgerSource, /onSessionExpired/);

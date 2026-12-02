@@ -14,6 +14,9 @@ const uid = () => crypto.randomUUID();
 const clone = <T>(v:T):T => structuredClone(v);
 const str=(v:unknown,max=1000) => {if(typeof v!=='string'||v.length>max)throw new AppError(400,'INVALID','文本字段无效或过长');return v.trim()};
 const intakeFields=['item_type','event_status','event_date','start_at','fact_date','fact_at','location','attachment_ids'];
+// A prerequisite is released when it is finished OR explicitly cancelled.
+// Treating "cancelled" as still-blocking made every dependent unreachable.
+const releasedDependency=(data:Ledger,id:string)=>{const status=data.tasks.find(d=>d.id===id)?.status;return status==='done'||status==='cancelled'};
 const validInstant=(value:unknown):value is string=>typeof value==='string'&&isCalendarDate(value.slice(0,10))&&/^\d{4}-\d{2}-\d{2}T/.test(value)&&/(Z|[+-]\d{2}:\d{2})$/.test(value)&&Number.isFinite(Date.parse(value));
 const shanghaiDate=(value:string)=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(value));
 function intakeValues(values:Record<string,unknown>){
@@ -64,7 +67,7 @@ function validate(data:Ledger){
   for(const d of t.dependencies)if(!ids.has(d))throw new AppError(400,'DEPENDENCY','前序任务不存在');
   if(t.parent_id&&!ids.has(t.parent_id))throw new AppError(400,'PARENT','父任务不存在');
   const walk=(id:string,path:Set<string>)=>{if(path.has(id))throw new AppError(400,'CYCLE','依赖或子任务不能成环');const p=new Set(path).add(id);const n=data.tasks.find(x=>x.id===id)!;for(const dep of [...n.dependencies,...(n.parent_id?[n.parent_id]:[])])walk(dep,p)}; walk(t.id,new Set());
-  if(['done','doing','waiting'].includes(t.status)&&t.dependencies.some(id=>data.tasks.find(d=>d.id===id)?.status!=='done'))throw new AppError(409,'BLOCKED','前序任务尚未完成，不能开始、等待或完成此任务',{task_id:t.id});
+  if(['done','doing','waiting'].includes(t.status)&&t.dependencies.some(id=>!releasedDependency(data,id)))throw new AppError(409,'BLOCKED','前序任务尚未完成，不能开始、等待或完成此任务',{task_id:t.id});
   if(t.status==='waiting'&&!t.waiting_for)throw new AppError(400,'WAITING','请填写等待对象');
  }
  for(const d of data.documents){if(!data.projects.some(p=>p.id===d.project_id)|| (d.task_id&&(!ids.has(d.task_id)||data.tasks.find(t=>t.id===d.task_id)?.project_id!==d.project_id)))throw new AppError(400,'DOCUMENT','文件项目或任务不存在，或任务不属于此项目');if(!d.versions.some(v=>v.id===d.current_version)||d.accepted_version&&!d.versions.some(v=>v.id===d.accepted_version))throw new AppError(400,'DOCUMENT','文件版本不存在');}
@@ -80,8 +83,13 @@ export function applyChanges(current:Ledger,changes:Change[],now:string,occurred
    const proposed={title,status:(v.status??'todo'),planned_date:v.planned_date,due_at:v.due_at,...metadata,...eventState} as Task,proposedEvent=eventIdentity(proposed);
    if(proposedEvent?.location){const candidate=data.tasks.find(task=>{const key=eventIdentity(task);return key&&key.date===proposedEvent.date&&key.location===proposedEvent.location&&(key.start===null||proposedEvent.start===null||key.start===proposedEvent.start);});if(candidate)throw new AppError(409,'DUPLICATE_EVENT','已有相同日期、时间和地点的预约，请核对现有事项',{candidate});}
    const separateEvent=(other:Task)=>{const key=eventIdentity(other);return !!(proposedEvent&&key&&(proposedEvent.date!==key.date||proposedEvent.start!==null&&key.start!==null&&proposedEvent.start!==key.start||proposedEvent.location&&key.location&&proposedEvent.location!==key.location));};
-   const project_id=str(v.project_id??'p-inbox',100);const exact=data.tasks.find(t=>t.project_id===project_id&&normalize(t.title)===normalize(title)&&t.status!=='cancelled'&&!separateEvent(t));if(exact)continue;
-   const candidate=data.tasks.find(t=>t.project_id===project_id&&t.status!=='cancelled'&&!separateEvent(t)&&Math.min(normalize(t.title).length,normalize(title).length)>3&&(normalize(t.title).includes(normalize(title))||normalize(title).includes(normalize(t.title))));
+   const project_id=str(v.project_id??'p-inbox',100);const allowDuplicate=v.allow_duplicate===true;
+   // A same-title create must never be dropped silently: the caller would get a
+   // "verified" receipt for a write that did not happen. Reject it explicitly and
+   // let an intentional duplicate through only when the caller confirms it.
+   const exact=data.tasks.find(t=>t.project_id===project_id&&normalize(t.title)===normalize(title)&&t.status!=='cancelled'&&!separateEvent(t));
+   if(exact&&!allowDuplicate)throw new AppError(409,'DUPLICATE_TASK','该项目已有同名待办，未重复新增',{candidate:exact});
+   const candidate=allowDuplicate?undefined:data.tasks.find(t=>t.project_id===project_id&&t.status!=='cancelled'&&!separateEvent(t)&&Math.min(normalize(t.title).length,normalize(title).length)>3&&(normalize(t.title).includes(normalize(title))||normalize(title).includes(normalize(t.title))));
    if(candidate)throw new AppError(409,'POSSIBLE_DUPLICATE','发现相近待办，请核实是已有任务还是新任务',{candidate});
    const id=c.id?str(c.id,100):uid();if(data.tasks.some(t=>t.id===id))throw new AppError(409,'DUPLICATE_ID','任务ID已存在');
     const t:Task={id,project_id,title,status:(v.status?str(v.status,30):'todo') as TaskStatus,next_action:typeof v.next_action==='string'&&v.next_action.trim()?str(v.next_action):title,parent_id:typeof v.parent_id==='string'&&v.parent_id?v.parent_id:null,dependencies:Array.isArray(v.dependencies)?v.dependencies.map(x=>str(x,100)):[],version:1,updated_at:now,created_at:now,completed_at:null,verification_state:v.verification_state?str(v.verification_state,100):'user_reported',source_ref:typeof v.source_ref==='string'?str(v.source_ref):'用户自述'};
@@ -129,11 +137,11 @@ export function applyChanges(current:Ledger,changes:Change[],now:string,occurred
  for(const id of activeUpdates){
   const before=current.tasks.find(t=>t.id===id),after=data.tasks.find(t=>t.id===id);
   if(!before||!after||!['doing','waiting','done'].includes(after.status))continue;
-  const blockers=before.dependencies.filter(dep=>current.tasks.find(t=>t.id===dep)?.status!=='done'&&data.tasks.find(t=>t.id===dep)?.status!=='done');
+  const blockers=before.dependencies.filter(dep=>!releasedDependency(current,dep)&&!releasedDependency(data,dep));
   if(blockers.length)throw new AppError(409,'BLOCKED','原前序任务尚未完成，不能通过修改依赖跳过',{task_id:id,blocking_dependency_ids:blockers});
  }
  // A released prerequisite makes the next action available; it never completes it.
- for(const t of data.tasks){if(t.status==='blocked'&&t.dependencies.length&&t.dependencies.every(id=>data.tasks.find(d=>d.id===id)?.status==='done')){t.status=t.waiting_for?'waiting':'todo';t.version++;t.updated_at=now;effective.push({type:'update',id:t.id,values:{status:t.status}})}else if(t.status==='todo'&&t.dependencies.some(id=>data.tasks.find(d=>d.id===id)?.status!=='done')){t.status='blocked';t.version++;t.updated_at=now;effective.push({type:'update',id:t.id,values:{status:'blocked'}})}}
+ for(const t of data.tasks){if(t.status==='blocked'&&t.dependencies.length&&t.dependencies.every(id=>releasedDependency(data,id))){t.status=t.waiting_for?'waiting':'todo';t.version++;t.updated_at=now;effective.push({type:'update',id:t.id,values:{status:t.status}})}else if(t.status==='todo'&&t.dependencies.some(id=>!releasedDependency(data,id))){t.status='blocked';t.version++;t.updated_at=now;effective.push({type:'update',id:t.id,values:{status:'blocked'}})}}
  validate(data);
  for(const task of data.tasks){const identity=eventIdentity(task);if(!identity?.location)continue;const previous=current.tasks.find(t=>t.id===task.id);if(previous&&JSON.stringify(eventIdentity(previous))===JSON.stringify(identity))continue;const candidate=data.tasks.find(other=>{if(other.id===task.id)return false;const key=eventIdentity(other);return key&&key.date===identity.date&&key.location===identity.location&&(key.start===null||identity.start===null||key.start===identity.start);});if(candidate)throw new AppError(409,'DUPLICATE_EVENT','已有相同日期、时间和地点的预约，请核对现有事项',{candidate});}
  return {data,effective};
@@ -208,7 +216,7 @@ function teaserPreview(text:string,data:Ledger,negative:boolean){
   if(intent==='feedback'&&waiting&&(!task.waiting_for||task.status==='done'))return ask('该反馈任务缺少明确等待对象，或已完成。请先核对，暂不重新打开或改写它。');
   changes.push({type:'update',id:task.id,values:{status:intent==='feedback'&&waiting?'waiting':'done'}});
  }
- if(changes.some(c=>tasks.find(t=>t.id===c.id)!.dependencies.some(id=>data.tasks.find(t=>t.id===id)?.status!=='done'&&!changes.some(other=>other.id===id&&other.values.status==='done'))))return ask('该步骤的前序任务尚未完成。请先核对实际完成范围，不能跳过依赖。');
+ if(changes.some(c=>tasks.find(t=>t.id===c.id)!.dependencies.some(id=>!releasedDependency(data,id)&&!changes.some(other=>other.id===id&&other.values.status==='done'))))return ask('该步骤的前序任务尚未完成。请先核对实际完成范围，不能跳过依赖。');
  if(/周|明天|后天|下次|提醒/.test(text))return ask('请分别确认本次事实与复查的具体日期时间（Asia/Shanghai），暂不混合写入未确认事项。');
  return {changes,questions:[] as string[],summary:'已按实时任务和依赖匹配制作、发送与反馈；请核对本轮目标后保存。'};
 }
@@ -223,12 +231,18 @@ export function preview(text:string,data:Ledger,base_version:number,source_event
   questions.push('请选定任务并核对完成范围及证据，避免关闭尚有后续的步骤。');summary='重大状态变更需要明确任务范围。';
  }else{
   const title=text.replace(/^(新增|新建|添加|记下|帮我记)(一个)?(任务|待办)?[：:，,\s]*/,'').trim();
-  const matches=data.tasks.filter(t=>normalize(t.title)===normalize(title));
-  if(matches.length){summary='已有相同任务，无需重复新增。'}
-  else {const project=data.projects.filter(p=>text.includes(p.name));const near=data.tasks.filter(t=>normalize(t.title).length>3&&(normalize(title).includes(normalize(t.title))||normalize(t.title).includes(normalize(title))));
+  const project=data.projects.filter(p=>text.includes(p.name));
+  const target=project.length===1?project[0].id:data.projects.find(p=>p.id==='p-inbox')?.id;
+  // Duplicate detection has to use the same project-scoped rule as applyChanges:
+  // a title that already exists in another project is not a duplicate here.
+  const inTarget=(t:Task)=>!target||t.project_id===target;
+  const matches=data.tasks.filter(t=>inTarget(t)&&t.status!=='cancelled'&&normalize(t.title)===normalize(title));
+  if(matches.length){summary='该项目已有相同任务，无需重复新增。'}
+  else {const near=data.tasks.filter(t=>inTarget(t)&&t.status!=='cancelled'&&normalize(t.title).length>3&&(normalize(title).includes(normalize(t.title))||normalize(t.title).includes(normalize(title))));
    if(near.length){questions.push('可能是已有任务：'+near.map(t=>t.title).join('、')+'。请在任务详情更新，或改写为明确的新任务。');summary='找到相近记录，尚未新增。'}
    else if(negative){questions.push('这是一条计划还是对已有任务的更新？请明确动作。');summary='未把不确定陈述转为已完成。'}
-   else {const target=project.length===1?project[0].id:data.projects.find(p=>p.id==='p-inbox')?.id;if(!target){questions.push('请先创建项目，并明确这条待办属于哪个项目。');summary='尚未确定所属项目，不会新建任务。'}else{changes.push({type:'create',id:uid(),values:{title,project_id:target,source_ref:'文本模拟转写 / 用户自述'}});summary='新增本人待办；未编造截止日。'}}
+   else if(!target){questions.push('请先创建项目，并明确这条待办属于哪个项目。');summary='尚未确定所属项目，不会新建任务。'}
+   else {changes.push({type:'create',id:uid(),values:{title,project_id:target,source_ref:'文本模拟转写 / 用户自述'}});summary='新增本人待办；未编造截止日。'}
   }
  }
  return {changes,questions,summary,base_version,source_event_id,occurred_at};

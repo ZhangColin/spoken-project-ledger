@@ -24,7 +24,7 @@ export async function exportAccountSnapshot(ownerId: string): Promise<Record<str
     const [bytes] = await file.download();
     const actualHash = createHash("sha256").update(bytes).digest("hex");
     if (actualHash !== String(row.sha256).toLowerCase() || bytes.length !== Number(row.byte_size) ||
-      !(await storage.verifyPrivateObject(String(row.object_path), bytes, String(row.mime_type), ownerId))) {
+      !(await storage.verifyPrivateObject(String(row.object_path), bytes, String(row.mime_type), ownerId, true))) {
       throw new AppError(503, "BACKUP_INCOMPLETE", "原图文件缺失或哈希不匹配，未生成部分备份。");
     }
     return { ...row, bytes };

@@ -573,3 +573,38 @@ test("rolls back database rows and deletes staged private files after a failed i
   assert.equal(database.state.imports.length, 0);
   assert.equal(storage.objects.size, 0);
 });
+
+// Snapshot cells are hex-encoded, so an id has to be remapped inside the decoded text.
+function remapImageId(snapshot, from, to) {
+  for (const table of Object.values(snapshot.tables)) {
+    for (const row of table.rows) {
+      for (const cell of row) {
+        if (cell?.type !== "text") continue;
+        const text = Buffer.from(cell.hex, "hex").toString("utf8");
+        if (text.includes(from)) {
+          cell.hex = Buffer.from(text.split(from).join(to), "utf8").toString("hex").toUpperCase();
+        }
+      }
+    }
+  }
+  return snapshot;
+}
+
+test("accepts the scoped image id produced by the intake upload flow", () => {
+  // routes/intake.ts names images `img_<sha256(accountScope + ":" + contentHash)>`,
+  // so a backup of an ordinary photo does not use the bare `img_<contentHash>` form.
+  const scope = createHash("sha256").update(`image-draft:${sourceAccount}`).digest("hex");
+  const scopedImageId = `img_${createHash("sha256").update(`${scope}:${imageHash}`).digest("hex")}`;
+  const snapshot = remapImageId(syntheticSnapshot(), imageId, scopedImageId);
+
+  const prepared = parseAccountSnapshot(JSON.stringify(snapshot));
+  assert.equal(prepared.images.length, 1);
+  assert.equal(prepared.images[0].id, scopedImageId);
+  assert.equal(prepared.ledger.data.tasks[0].attachment_ids[0], scopedImageId);
+});
+
+test("still rejects an image id that matches neither naming scheme", () => {
+  const foreignId = `img_${"0".repeat(64)}`;
+  const snapshot = remapImageId(syntheticSnapshot(), imageId, foreignId);
+  assert.throws(() => parseAccountSnapshot(JSON.stringify(snapshot)), (error) => error instanceof AccountImportError);
+});

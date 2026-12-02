@@ -571,6 +571,9 @@ export default function VoiceTaskCapture({
         planned_date: confirmedVoiceTaskDate(task, confirmedToday),
         verification_state: "user_reported",
         source_ref: "本人确认的语音整理",
+        // Without this the server cannot tell "confirmed duplicate" from "accidental
+        // duplicate", so the acknowledgement checkbox had no effect at all.
+        allow_duplicate: task.allow_duplicate === true,
       },
     }));
     try {
@@ -584,7 +587,7 @@ export default function VoiceTaskCapture({
         setQuestions([]);
         setTranscript("");
         setBaseVersion(null);
-        setMessage("待办已提交，并由现有账本流程读回核验。");
+        setMessage(`已新增 ${included.length} 条待办，并读回核验。`);
       }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "待办未能保存。");

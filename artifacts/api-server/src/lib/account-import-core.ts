@@ -1,5 +1,11 @@
 import { createHash, randomUUID } from "node:crypto";
 
+// Mirrors getAccountScope() in ./auth (sha256 of "image-draft:<userId>"). It is
+// inlined because this module is also loaded directly by `node --test`, which
+// cannot resolve an extensionless relative import of a .ts file.
+const accountScope = (userId: string): string =>
+  createHash("sha256").update(`image-draft:${userId}`).digest("hex");
+
 type QueryResult<Row> = { rows: Row[] };
 type ImportClient = {
   query<Row = Record<string, unknown>>(sql: string, values?: any[]): Promise<QueryResult<Row>>;
@@ -881,7 +887,13 @@ export function parseAccountSnapshot(
     const [id, owner, sha256, mimeType, byteSize, uploadedAt, bytes] = row;
     if (owner !== sourceAccountId || typeof id !== "string" || !/^img_[a-f0-9]{64}$/.test(id) || typeof sha256 !== "string" || !/^[a-f0-9]{64}$/i.test(sha256) || typeof mimeType !== "string" || typeof byteSize !== "number" || !Number.isSafeInteger(byteSize) || !(bytes instanceof Buffer)) fail("图片行归属或字段无效。");
     const normalizedHash = sha256.toLowerCase();
-    if (imageIds.has(id) || imageHashes.has(normalizedHash) || id !== `img_${normalizedHash}` || byteSize !== bytes.length || hash(bytes) !== normalizedHash || !validImageBytes(bytes, mimeType)) fail("图片大小、格式或 SHA-256 校验失败。");
+    // Images saved through the intake flow are named
+    // `img_<sha256(scope + ":" + contentHash)>` (see routes/intake.ts), while
+    // import staging and legacy snapshots use `img_<contentHash>`. A backup has to
+    // validate against the scheme it was produced with, so accept both.
+    const scopedImageId = `img_${createHash("sha256").update(`${accountScope(sourceAccountId)}:${normalizedHash}`).digest("hex")}`;
+    const idMatchesScheme = id === `img_${normalizedHash}` || id === scopedImageId;
+    if (imageIds.has(id) || imageHashes.has(normalizedHash) || !idMatchesScheme || byteSize !== bytes.length || hash(bytes) !== normalizedHash || !validImageBytes(bytes, mimeType)) fail("图片大小、格式或 SHA-256 校验失败。");
     imageIds.add(id); imageHashes.add(normalizedHash);
     images.push({ id, sha256: normalizedHash, mimeType, byteSize, uploadedAt: validDate(uploadedAt, "图片上传")!, bytes });
   }

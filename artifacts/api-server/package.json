@@ -15,7 +15,8 @@
     "test:ledger-sharing:postgres": "bash ./tests/run-ledger-sharing-integration.sh",
     "test:voice": "tsx --test ./tests/voice-task-service.test.mjs ./tests/voice-provider-settings-service.test.mjs ./tests/voice-route.test.mjs ./tests/voice-client-audio.test.mjs",
     "test:intake": "tsx --test ./tests/image-recognition-service.test.mjs ./tests/intake-recognition-route.test.mjs ./tests/image-file-selection.test.mjs",
-    "test:voice-todo": "tsx --test ./tests/voice-todo-regression.test.mjs"
+    "test:voice-todo": "tsx --test ./tests/voice-todo-regression.test.mjs",
+    "test:ledger-domain": "tsx --test ./tests/ledger-domain.test.mjs"
   },
   "dependencies": {
     "@workspace/api-zod": "workspace:*",

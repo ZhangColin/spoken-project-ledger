@@ -104,7 +104,11 @@ function Modal({ title, subtitle, onClose, children, wide = false }: { title: st
   const notice = useContext(NoticeContext);
   const dialogRef = useRef<HTMLDialogElement>(null);
   useEffect(() => { const element = dialogRef.current; element?.showModal(); return () => { element?.close(); }; }, []);
-  return <dialog ref={dialogRef} aria-label={title} className={`modal ${wide ? "modal-wide" : ""}`} onCancel={onClose} onClick={event => { if (event.target === event.currentTarget) onClose(); }}><div className="modal-inner"><div className="modal-head"><div><h2>{title}</h2>{subtitle && <p>{subtitle}</p>}</div><button className="icon-button" onClick={onClose} aria-label="关闭"><X /></button></div>{notice && ["error", "warning"].includes(notice.kind) && <div className={`notice notice-${notice.kind}`} role="alert"><strong>{notice.title}</strong><p>{notice.detail}</p></div>}{children}</div></dialog>;
+  // If a caller ignores the close request (e.g. Escape while saving), the browser
+  // can still close the native <dialog>. Re-open it on the next render so the
+  // visible form and the React state can never diverge.
+  useEffect(() => { const element = dialogRef.current; if (element && !element.open) element.showModal(); });
+  return <dialog ref={dialogRef} aria-label={title} className={`modal ${wide ? "modal-wide" : ""}`} onCancel={event => { event.preventDefault(); onClose(); }} onClick={event => { if (event.target === event.currentTarget) onClose(); }}><div className="modal-inner"><div className="modal-head"><div><h2>{title}</h2>{subtitle && <p>{subtitle}</p>}</div><button className="icon-button" onClick={onClose} aria-label="关闭"><X /></button></div>{notice && ["error", "warning"].includes(notice.kind) && <div className={`notice notice-${notice.kind}`} role="alert"><strong>{notice.title}</strong><p>{notice.detail}</p></div>}{children}</div></dialog>;
 }
 
 export default function LedgerClient({ onSessionExpired }: { onSessionExpired: () => void }) {
@@ -261,18 +265,30 @@ export default function LedgerClient({ onSessionExpired }: { onSessionExpired: (
       setNotice({ kind: "success", title: saved.duplicate ? "已读回原操作，没有重复插入" : saved.undo_of ? "撤销已保存并读回" : "已保存，并从正式记录读回", detail: `操作 ${saved.operation_id} · 本次版本 v${saved.result_version}${latest.revision > saved.result_version ? ` · 当前已有更新版本 v${latest.revision}` : ""}。回执证明应用已记录，现实进展按来源单独核实。` }); void loadHistory(); return true;
     } catch (error) { if(!current(ticket))return false; setReceipt({ ...saved, state: "pending_verification" }); setNotice({ kind: "warning", title: "操作可查询，正式状态仍待读回", detail: errorText(error) }); return false; }
   }
-  async function submitOperation(request: OperationRequest) {
+  async function submitOperation(request: OperationRequest, clearTextDraft = true) {
     const ticket=accountEpoch.current.capture(); if(!ticket)return false;
-    // Preserve the original request under the originating account before sending.
-    try { writeTextDraft(localStorage,ticket.scope,{text,sourceId,occurredAt,pendingRequest:request}); }
-    catch { setNotice({kind:"error",title:"本机草稿未能保存",detail:"请先恢复本机草稿空间，再提交；未发起正式保存。"});return false; }
+    // Only a save that originates from the dictation draft may bind that draft to
+    // the operation. Any other save (task checkbox, editor, settings, undo) must
+    // leave the in-progress note untouched and must not rebind its pending request.
+    if (clearTextDraft) {
+      try { writeTextDraft(localStorage,ticket.scope,{text,sourceId,occurredAt,pendingRequest:request}); }
+      catch { setNotice({kind:"error",title:"本机草稿未能保存",detail:"请先恢复本机草稿空间，再提交；未发起正式保存。"});return false; }
+    }
     setBusy("save"); setNotice({ kind: "info", title: "正在保存并核对正式记录…", detail: `操作 ${request.operation_id}` }); setPendingRequest(request); setConflict(null);
-    try { const response = await api<Receipt>("/api/operations", request,ticket.scope); if(!current(ticket))return false; return await verifyOperation(request.operation_id, response,ticket); }
+    try { const response = await api<Receipt>("/api/operations", request,ticket.scope); if(!current(ticket))return false; return await verifyOperation(request.operation_id, response,ticket,clearTextDraft); }
     catch (error) {
       if(!current(ticket))return false;
-      if (error instanceof ApiError && error.status === 409) { setConflict({ expected: request.base_version, current: Number(error.payload.current_revision ?? state?.revision ?? 0), details: error.message }); setNotice({ kind: "warning", title: "保存遇到版本冲突，本次没有覆盖最新记录", detail: "请读取最新状态，核对差异后重新预览。原话和操作编号已保留。" }); }
+      if (error instanceof ApiError && error.status === 409 && (error.payload.error === "DUPLICATE_TASK" || error.payload.error === "POSSIBLE_DUPLICATE")) {
+        // A rejected duplicate wrote nothing, so the pending marker must not block the
+        // next save. Name the colliding task instead of pretending it was a revision conflict.
+        const candidate = error.payload.candidate;
+        const existingTitle = candidate && typeof candidate === "object" && typeof (candidate as { title?: unknown }).title === "string" ? (candidate as { title: string }).title : "";
+        setPendingRequest(null); setPreview(null); setConflict(null); setReceipt(null);
+        setNotice({ kind: "warning", title: error.payload.error === "DUPLICATE_TASK" ? "已有同名待办，没有重复新增" : "有相近的待办，需要先核对", detail: `${existingTitle ? `已存在「${existingTitle}」。` : ""}${errorText(error)}。请改用更明确的标题再保存；确需再建一条时，在语音整理里勾选“仍然新增”。` });
+      }
+      else if (error instanceof ApiError && error.status === 409) { setConflict({ expected: request.base_version, current: Number(error.payload.current_revision ?? state?.revision ?? 0), details: error.message }); setNotice({ kind: "warning", title: "保存遇到版本冲突，本次没有覆盖最新记录", detail: "请读取最新状态，核对差异后重新预览。原话和操作编号已保留。" }); }
       else if (error instanceof ApiError && error.status !== 408 && error.status < 500) { setNotice({ kind: "error", title: "本次保存失败", detail: `${errorText(error)}。输入与原操作编号已保留。` }); }
-      else { try { if (await verifyOperation(request.operation_id,undefined,ticket)) return true; } catch (lookupError) { if(!current(ticket))return false; const absent = lookupError instanceof ApiError && lookupError.status === 404; setNotice({ kind: absent ? "error" : "warning", title: absent ? "未找到已提交记录，保存未确认成功" : "连接中断，保存结果待核验", detail: `${errorText(error)}。${absent ? "可使用同一操作编号重试。" : "请先查询原操作编号；不要新建相同任务。"}` }); } }
+      else { try { if (await verifyOperation(request.operation_id,undefined,ticket,clearTextDraft)) return true; } catch (lookupError) { if(!current(ticket))return false; const absent = lookupError instanceof ApiError && lookupError.status === 404; setNotice({ kind: absent ? "error" : "warning", title: absent ? "未找到已提交记录，保存未确认成功" : "连接中断，保存结果待核验", detail: `${errorText(error)}。${absent ? "可使用同一操作编号重试。" : "请先查询原操作编号；不要新建相同任务。"}` }); } }
       return false;
     } finally { if(current(ticket))setBusy(null); }
   }
@@ -281,7 +297,7 @@ export default function LedgerClient({ onSessionExpired }: { onSessionExpired: (
     if (!state) return false;
     if (imagePendingState !== "none") { setNotice({kind:"warning",title:"请先核对图片事项草稿",detail:"请处理图片事项中未核验的提交，或等待草稿读取完成。"});setTab("today");return false; }
     if (pendingRequest) { setNotice({ kind: "warning", title: "请先处理上一条未核验提交", detail: "回到今天页，按原操作编号查询结果或安全重试。" }); setTab("today"); return false; }
-    return submitOperation({ operation_id: uid("op"), idempotency_key: uid("key"), source_event_id: uid("manual"), base_version: baseVersion ?? state.revision, occurred_at: new Date().toISOString(), raw_text: raw, changes, confirmed: true });
+    return submitOperation({ operation_id: uid("op"), idempotency_key: uid("key"), source_event_id: uid("manual"), base_version: baseVersion ?? state.revision, occurred_at: new Date().toISOString(), raw_text: raw, changes, confirmed: true }, false);
   }
   async function lookupPending() { const ticket=accountEpoch.current.capture(); if (!ticket||(!pendingRequest && !receipt)) return; setBusy("verify"); try { await verifyOperation(pendingRequest?.operation_id || receipt!.operation_id,undefined,ticket); } catch (error) { if(current(ticket))setNotice({ kind: "warning", title: error instanceof ApiError && error.status === 404 ? "原编号尚无已提交记录" : "暂时无法核验", detail: `${errorText(error)}。原操作已保留，可继续查询或重试。` }); } finally { if(current(ticket))setBusy(null); } }
   async function rebase() {

@@ -12,6 +12,11 @@ import {
 } from './objectAcl';
 
 const PRIVATE_IMAGE_PATH = /^\/objects\/account-imports\/[0-9a-f-]{36}\/img_[a-f0-9]{64}$/;
+// Images saved through the normal intake flow keep the presigned key they were
+// uploaded to (`<PRIVATE_OBJECT_DIR>/uploads/<uuid>`); they are never relocated.
+// Backup verification has to accept that shape too, otherwise any account with an
+// ordinary photo can never produce a complete backup.
+const INTAKE_IMAGE_PATH = /^\/objects\/uploads\/[0-9a-f-]{36}$/;
 const PRIVATE_ACCOUNT_FILE_PATH = /^\/objects\/account-files\/[0-9a-f-]{36}\/[0-9a-f-]{36}$/;
 const PRIVATE_ACCOUNT_FILE_MIMES = new Set([
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
@@ -282,8 +287,13 @@ export class ObjectStorageService {
     expectedBytes: Buffer,
     expectedMime: string,
     ownerId: string,
+    // Import staging always writes account-imports keys; only the backup export
+    // needs to also accept the intake upload key shape.
+    allowIntakeUpload = false,
   ): Promise<boolean> {
-    if (!PRIVATE_IMAGE_PATH.test(objectPath)) return false;
+    const allowedPath = PRIVATE_IMAGE_PATH.test(objectPath) ||
+      (allowIntakeUpload && INTAKE_IMAGE_PATH.test(objectPath));
+    if (!allowedPath) return false;
     const file = await this.getObjectEntityFile(objectPath);
     const [metadata] = await file.getMetadata();
     const policy = await getObjectAclPolicy(file);
