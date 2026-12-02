@@ -149,9 +149,16 @@ router.post(
   asyncRoute(async (req, res) => {
     const body = req.body as Record<string, unknown>;
     const request = parseJsonField<Submit>(body.payload_json, "payload_json");
+    // A bare `null` payload used to reach findOperation() and surface as a 500.
+    if (!request || typeof request !== "object" || typeof request.operation_id !== "string") {
+      throw new AppError(400, "INVALID_INTAKE", "提交内容格式无效。");
+    }
     const upload = typeof body.upload_json === "string"
       ? parseJsonField<StoredImageUpload | null>(body.upload_json, "upload_json")
       : null;
+    if (upload !== null && (typeof upload !== "object" || typeof upload.objectPath !== "string" || !upload.image)) {
+      throw new AppError(400, "INVALID_INTAKE", "图片上传信息格式无效。");
+    }
     const userId = res.locals.userId as string;
 
     // An uncertain retry may arrive after the original transaction committed
@@ -195,20 +202,32 @@ router.post(
       if (actualHash !== image.sha256 || !hasImageSignature(bytes, image.mime_type)) {
         throw new AppError(400, "UPLOAD_HASH", "原图校验失败；没有保存事项。");
       }
-      await objectStorage.trySetObjectEntityAclPolicy(upload.objectPath, {
-        owner: userId,
-        visibility: "private",
-      });
+      // Move the verified bytes to an immutable key before anything is recorded.
+      // The presigned PUT the browser used targets the original key, which is
+      // deleted, so a later replay of that URL cannot replace stored bytes. The
+      // owner ACL is applied to the copy only, never to the writable upload key.
+      const finalPath = await objectStorage.finalizeVerifiedUpload(upload.objectPath, userId);
       verifiedImage = {
         id: image.id,
         sha256: image.sha256,
         mimeType: image.mime_type,
         byteSize: image.byte_size,
-        objectPath: upload.objectPath,
+        objectPath: finalPath,
+        ticketPath: upload.objectPath,
       };
     }
 
-    const receipt = await commitOperation(userId, request, verifiedImage);
+    let receipt: Record<string, unknown>;
+    try {
+      receipt = await commitOperation(userId, request, verifiedImage);
+    } catch (error) {
+      // Nothing was recorded: drop the verified copy so a rejected commit cannot
+      // leave an orphan object behind. The ticket row expires via the TTL sweep.
+      if (verifiedImage) {
+        await objectStorage.deletePendingUploadObject(verifiedImage.objectPath).catch(() => undefined);
+      }
+      throw error;
+    }
     res.status(receipt.duplicate ? 200 : 201).json(receipt);
   }),
 );

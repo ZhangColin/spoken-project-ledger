@@ -3,7 +3,7 @@ import { Router, type IRouter, type Request, type RequestHandler } from "express
 import multer from "multer";
 import { pool } from "@workspace/db";
 import { AccountImportError, commitAccountImport, getDestinationConflicts, parseAccountSnapshot, type PreparedAccountImport } from "../lib/account-import-core";
-import { receiveBackup, type StoredImportFile } from "../lib/account-import-upload";
+import { MAX_IMPORT_ATTACHMENTS, receiveBackup, type StoredImportFile } from "../lib/account-import-upload";
 import { ObjectStorageService } from "../lib/objectStorage";
 import { requireUser, verifyAccountScope, verifySameOrigin } from "../lib/auth";
 
@@ -50,7 +50,13 @@ function sendImportError(res: Parameters<RequestHandler>[1], error: unknown): vo
     return;
   }
   if (error instanceof multer.MulterError) {
-    res.status(413).json({ error: "UPLOAD_LIMIT", message: "备份文件超过接收上限，未写入数据。" });
+    const sizeLimit = error.code === "LIMIT_FILE_SIZE";
+    res.status(413).json({
+      error: sizeLimit ? "UPLOAD_LIMIT" : "TOO_MANY_ATTACHMENTS",
+      message: sizeLimit
+        ? "备份文件超过接收上限，未写入数据。"
+        : `备份包含的附件超过 ${MAX_IMPORT_ATTACHMENTS} 个上限，未写入数据；请先在导出侧精简后重试。`,
+    });
     return;
   }
   res.status(500).json({ error: "IMPORT_FAILED", message: "迁入未完成，已尝试清理本次临时附件。" });

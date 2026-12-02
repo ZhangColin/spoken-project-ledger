@@ -1,5 +1,9 @@
--- Generic, account-scoped voice BYOK. API keys are encrypted by the application
--- before insert; this table is independent of the legacy OpenAI-only table.
+-- Generic, account-scoped voice BYOK. Independent of the legacy OpenAI-only table.
+-- NOTE ON SECRETS: the `*_nonce` / `*_auth_tag` columns are historical names. This
+-- build stores the account's provider key as-is in `encrypted_*` and leaves those
+-- two columns empty (see voice-provider-settings-service.ts); protection comes from
+-- database access control, not from application-side encryption. Do not read the
+-- column names as a security promise.
 CREATE TABLE voice_provider_settings (
   owner_id TEXT PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
   base_url TEXT NOT NULL,

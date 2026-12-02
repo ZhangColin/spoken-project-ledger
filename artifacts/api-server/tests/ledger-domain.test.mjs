@@ -197,3 +197,39 @@ test("a dependency cycle is still rejected", () => {
   assert.ok(error instanceof AppError);
   assert.equal(error.code, "CYCLE");
 });
+
+test("a repeated library reference is rejected instead of silently dropped", () => {
+  const documentChange = {
+    type: "document",
+    values: { library_ref: "libfile_abc123", project_id: "project-a", filename: "初稿.docx" },
+  };
+  const first = applyChanges(ledger(), [documentChange], instant, instant);
+  assert.equal(first.data.documents.length, 1);
+  assert.equal(first.effective.length, 1);
+
+  const error = rejection(() =>
+    applyChanges(first.data, [{ type: "document", id: first.data.documents[0].id, values: documentChange.values }], instant, instant),
+  );
+  assert.ok(error instanceof AppError);
+  assert.equal(error.status, 409);
+  assert.equal(error.code, "DUPLICATE_VERSION");
+});
+
+test("next_action length limit is the same on create and update", () => {
+  const longText = "说".repeat(1500);
+  const created = applyChanges(
+    ledger(),
+    [{ type: "create", id: "long-task", values: { title: "长下一步", project_id: "project-a", next_action: longText } }],
+    instant,
+    instant,
+  );
+  assert.equal(created.data.tasks[0].next_action.length, 1500);
+
+  const updated = applyChanges(
+    created.data,
+    [{ type: "update", id: "long-task", values: { next_action: `${longText}再补` } }],
+    instant,
+    instant,
+  );
+  assert.equal(updated.data.tasks[0].next_action.length, 1502);
+});

@@ -1,3 +1,4 @@
+import { readCappedText } from "./provider-http";
 import { AppError, normalize, type Ledger } from "./ledger-domain/model";
 
 const DEEPSEEK_ASR_URL = "https://api.deepseek.com/v1/tools/asr";
@@ -97,8 +98,7 @@ function providerError(status: number, purpose: "models" | "transcription" | "or
 
 async function readJson(response: Response, purpose: "transcription" | "organize"): Promise<Record<string, unknown>> {
   try {
-    const text = await response.text();
-    if (text.length > MAX_PROVIDER_RESPONSE_LENGTH) throw new Error("response too large");
+    const text = await readCappedText(response, MAX_PROVIDER_RESPONSE_LENGTH);
     const result: unknown = JSON.parse(text);
     if (!result || typeof result !== "object" || Array.isArray(result)) throw new Error("invalid response");
     return result as Record<string, unknown>;
@@ -111,8 +111,7 @@ async function readModelList(response: Response): Promise<string[]> {
   if (!response.ok) throw providerError(response.status, "models");
   let payload: Record<string, unknown>;
   try {
-    const text = await response.text();
-    if (text.length > MAX_PROVIDER_RESPONSE_LENGTH) throw new Error("response too large");
+    const text = await readCappedText(response, MAX_PROVIDER_RESPONSE_LENGTH);
     const parsed: unknown = JSON.parse(text);
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("invalid response");
     payload = parsed as Record<string, unknown>;

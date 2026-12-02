@@ -1,3 +1,4 @@
+import { readCappedText } from "./provider-http";
 import { AppError } from "./ledger-domain/model";
 import {
   EMPTY_INTAKE_FIELDS,
@@ -212,8 +213,7 @@ export async function recognizeIntakeImage(input: {
 
   let payload: Record<string, unknown>;
   try {
-    const text = await response.text();
-    if (text.length > MAX_RESPONSE_LENGTH) throw new Error("too large");
+    const text = await readCappedText(response, MAX_RESPONSE_LENGTH);
     const parsed: unknown = JSON.parse(text);
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("invalid");
     payload = parsed as Record<string, unknown>;

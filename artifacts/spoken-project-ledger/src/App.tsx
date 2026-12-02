@@ -1,5 +1,4 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, LoaderCircle, LockKeyhole } from "lucide-react";
 import {
   getLedgerLoginSession,
@@ -11,7 +10,9 @@ import { clearVoiceSettings } from "./app/voice-key-storage.js";
 import "./app/globals.css";
 import "./app/auth-wall.css";
 
-const queryClient = new QueryClient();
+// This app calls the plain async functions exported by @workspace/api-client-react,
+// so it needs no react-query Provider (the package keeps that dependency for its
+// generated hooks, which this app does not use).
 const basePath = import.meta.env.BASE_URL.replace(/\/$/, "");
 
 type AuthState = "checking" | "signed-out" | "signed-in" | "unavailable";
@@ -112,7 +113,6 @@ function LoginWall({ onLogin }: { onLogin: () => void }) {
 }
 
 function Workspace({ onLogout }: { onLogout: () => void }) {
-  const queryCache = useQueryClient();
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -123,12 +123,10 @@ function Workspace({ onLogout }: { onLogout: () => void }) {
     try {
       await logoutOfLedger();
       clearVoiceKey();
-      queryCache.clear();
       onLogout();
     } catch (error) {
       if (statusOf(error) === 401) {
         clearVoiceKey();
-        queryCache.clear();
         onLogout();
         return;
       }
@@ -140,7 +138,6 @@ function Workspace({ onLogout }: { onLogout: () => void }) {
 
   function handleSessionExpired() {
     clearVoiceKey();
-    queryCache.clear();
     onLogout();
   }
 
@@ -202,9 +199,5 @@ function AuthenticatedApp() {
 }
 
 export default function App() {
-  return (
-    <QueryClientProvider client={queryClient}>
-      <AuthenticatedApp />
-    </QueryClientProvider>
-  );
+  return <AuthenticatedApp />;
 }

@@ -13,10 +13,12 @@ import {
 
 const PRIVATE_IMAGE_PATH = /^\/objects\/account-imports\/[0-9a-f-]{36}\/img_[a-f0-9]{64}$/;
 // Images saved through the normal intake flow keep the presigned key they were
-// uploaded to (`<PRIVATE_OBJECT_DIR>/uploads/<uuid>`); they are never relocated.
-// Backup verification has to accept that shape too, otherwise any account with an
-// ordinary photo can never produce a complete backup.
-const INTAKE_IMAGE_PATH = /^\/objects\/uploads\/[0-9a-f-]{36}$/;
+// uploaded to (`<PRIVATE_OBJECT_DIR>/uploads/<uuid>`); once committed they are
+// copied to `<uuid>/verified` so the still-valid presigned PUT cannot overwrite
+// what the ledger points at. Both shapes are legitimate stored-image paths.
+const INTAKE_IMAGE_PATH = /^\/objects\/uploads\/[0-9a-f-]{36}(\/[A-Za-z0-9_-]{1,32})?$/;
+// Only the bare presigned key may be finalised; a nested path is already final.
+const PENDING_UPLOAD_PATH = /^\/objects\/uploads\/[0-9a-f-]{36}$/;
 const PRIVATE_ACCOUNT_FILE_PATH = /^\/objects\/account-files\/[0-9a-f-]{36}\/[0-9a-f-]{36}$/;
 const PRIVATE_ACCOUNT_FILE_MIMES = new Set([
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
@@ -289,6 +291,39 @@ export class ObjectStorageService {
     const privateDir = this.getPrivateObjectDir().replace(/\/$/, "");
     const { bucketName, objectName } = parseObjectPath(`${privateDir}${objectPath.slice("/objects".length)}`);
     await this.file(bucketName, objectName).delete({ ignoreNotFound: true });
+  }
+
+  // Moves a verified upload to an immutable key and tags it with the owner ACL.
+  // The presigned PUT the browser used points at the original key, so after this
+  // the stored bytes can no longer be replaced. The ACL is applied only to the
+  // copy, so a failed commit cannot leave a writable, ACL-tagged object behind.
+  async finalizeVerifiedUpload(uploadPath: string, ownerId: string): Promise<string> {
+    if (!PENDING_UPLOAD_PATH.test(uploadPath) || !ownerId) {
+      throw new Error("Invalid pending upload path.");
+    }
+    const finalPath = `${uploadPath}/verified`;
+    const privateDir = this.getPrivateObjectDir().replace(/\/$/, "");
+    const toObject = (path: string) => parseObjectPath(`${privateDir}${path.slice("/objects".length)}`);
+    const source = toObject(uploadPath);
+    const target = toObject(finalPath);
+    const client = internalClient();
+    await client.copyObject(
+      new CopySourceOptions({ Bucket: source.bucketName, Object: source.objectName }),
+      new CopyDestinationOptions({
+        Bucket: target.bucketName,
+        Object: target.objectName,
+        MetadataDirective: "COPY",
+      }),
+    );
+    const finalFile = this.file(target.bucketName, target.objectName);
+    try {
+      await setObjectAclPolicy(finalFile, { owner: ownerId, visibility: "private" });
+    } catch (error) {
+      await finalFile.delete({ ignoreNotFound: true }).catch(() => undefined);
+      throw error;
+    }
+    await this.file(source.bucketName, source.objectName).delete({ ignoreNotFound: true }).catch(() => undefined);
+    return finalPath;
   }
 
   async verifyPrivateObject(

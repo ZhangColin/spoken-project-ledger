@@ -21,6 +21,9 @@ export type VerifiedImage = {
   mimeType: string;
   byteSize: number;
   objectPath: string;
+  // The presigned-upload key the ticket was issued for. It differs from
+  // objectPath once the bytes have been moved to their immutable final key.
+  ticketPath?: string;
 };
 
 export function emptyLedger(): Ledger {
@@ -223,7 +226,7 @@ export async function commitOperation(
     if (verifiedImage) {
       await client.query(
         "DELETE FROM pending_uploads WHERE owner_id = $1 AND object_path = $2",
-        [userId, verifiedImage.objectPath],
+        [userId, verifiedImage.ticketPath ?? verifiedImage.objectPath],
       );
     }
     // Keep full snapshots only for the newest few operations: undo only ever

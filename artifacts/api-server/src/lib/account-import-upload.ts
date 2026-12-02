@@ -6,6 +6,10 @@ export type StoredImportFile = Express.Multer.File & { buffer: Buffer };
 
 const MAX_MULTIPART_BYTES = 128_000_000;
 const MAX_SINGLE_FILE_BYTES = 64_000_000;
+// The exporter has no attachment cap, so the importer must not be the tighter side:
+// a backup it cannot accept is a backup it cannot restore. 500 files stay well
+// inside the 128 MB total budget and are reported clearly when exceeded.
+export const MAX_IMPORT_ATTACHMENTS = 500;
 
 const boundedMemoryStorage: multer.StorageEngine = {
   _handleFile(req, file, callback) {
@@ -48,9 +52,14 @@ const boundedMemoryStorage: multer.StorageEngine = {
 export const receiveBackup = multer({
   storage: boundedMemoryStorage,
   defParamCharset: "utf8",
-  limits: { files: 66, fields: 0, parts: 66, fileSize: MAX_SINGLE_FILE_BYTES },
+  limits: {
+    files: MAX_IMPORT_ATTACHMENTS + 2,
+    fields: 0,
+    parts: MAX_IMPORT_ATTACHMENTS + 2,
+    fileSize: MAX_SINGLE_FILE_BYTES,
+  },
 }).fields([
   { name: "snapshot", maxCount: 1 },
   { name: "manifest", maxCount: 1 },
-  { name: "attachments", maxCount: 64 },
+  { name: "attachments", maxCount: MAX_IMPORT_ATTACHMENTS },
 ]);

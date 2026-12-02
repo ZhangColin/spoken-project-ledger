@@ -20,7 +20,9 @@ const releasedDependency=(data:Ledger,id:string)=>{const status=data.tasks.find(
 // Same predicate when the caller already holds an id index (hot loops over all tasks).
 const releasedIn=(byId:Map<string,Task>,id:string)=>{const status=byId.get(id)?.status;return status==='done'||status==='cancelled'};
 const validInstant=(value:unknown):value is string=>typeof value==='string'&&isCalendarDate(value.slice(0,10))&&/^\d{4}-\d{2}-\d{2}T/.test(value)&&/(Z|[+-]\d{2}:\d{2})$/.test(value)&&Number.isFinite(Date.parse(value));
-const shanghaiDate=(value:string)=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(value));
+// Locale-shape independent: en-CA `format()` happens to produce YYYY-MM-DD today,
+// but ICU output is not a contract. calendar.ts already assembles from parts.
+const shanghaiDate=(value:string)=>{const parts=new Intl.DateTimeFormat('en-US',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date(value));const pick=(type:string)=>parts.find(part=>part.type===type)?.value??'';return `${pick('year')}-${pick('month')}-${pick('day')}`};
 function intakeValues(values:Record<string,unknown>){
  const parsed:Record<string,unknown>={};
  for(const key of intakeFields){if(values[key]===undefined)continue;const value=values[key];
@@ -116,7 +118,7 @@ export function applyChanges(current:Ledger,changes:Change[],now:string,occurred
    const candidate=allowDuplicate?undefined:data.tasks.find(t=>t.project_id===project_id&&t.status!=='cancelled'&&!separateEvent(t)&&Math.min(normalize(t.title).length,normalize(title).length)>3&&(normalize(t.title).includes(normalize(title))||normalize(title).includes(normalize(t.title))));
    if(candidate)throw new AppError(409,'POSSIBLE_DUPLICATE','发现相近待办，请核实是已有任务还是新任务',{candidate});
    const id=c.id?str(c.id,100):uid();if(data.tasks.some(t=>t.id===id))throw new AppError(409,'DUPLICATE_ID','任务ID已存在');
-    const t:Task={id,project_id,title,status:(v.status?str(v.status,30):'todo') as TaskStatus,next_action:typeof v.next_action==='string'&&v.next_action.trim()?str(v.next_action):title,parent_id:typeof v.parent_id==='string'&&v.parent_id?v.parent_id:null,dependencies:Array.isArray(v.dependencies)?v.dependencies.map(x=>str(x,100)):[],version:1,updated_at:now,created_at:now,completed_at:null,verification_state:v.verification_state?str(v.verification_state,100):'user_reported',source_ref:typeof v.source_ref==='string'?str(v.source_ref):'用户自述'};
+    const t:Task={id,project_id,title,status:(v.status?str(v.status,30):'todo') as TaskStatus,next_action:typeof v.next_action==='string'&&v.next_action.trim()?str(v.next_action,2000):title,parent_id:typeof v.parent_id==='string'&&v.parent_id?v.parent_id:null,dependencies:Array.isArray(v.dependencies)?v.dependencies.map(x=>str(x,100)):[],version:1,updated_at:now,created_at:now,completed_at:null,verification_state:v.verification_state?str(v.verification_state,100):'user_reported',source_ref:typeof v.source_ref==='string'?str(v.source_ref):'用户自述'};
    Object.assign(t,metadata,eventState);for(const k of ['planned_date','due_at','review_at','waiting_for','expected_result'] as const){const value=v[k];t[k]=value===undefined||value===null||value===''?null:str(value,2000)}if(t.status==='done')t.completed_at=occurredAt;data.tasks.push(t);effective.push({...c,id,values:t});
   }else if(c.type==='update'){
    const t=data.tasks.find(t=>t.id===c.id);if(!t)throw new AppError(404,'TASK','任务不存在');
@@ -142,11 +144,12 @@ export function applyChanges(current:Ledger,changes:Change[],now:string,occurred
    const settings={...data.settings};for(const [k,val] of Object.entries(v)){if(k==='timezone'){if(val!=='Asia/Shanghai')throw new AppError(400,'TIMEZONE','此版本提醒时区固定为Asia/Shanghai');settings.timezone=val}else if(k==='intervalHours'){if(val!==2)throw new AppError(400,'INTERVAL','此版本支持每2小时整点');settings.intervalHours=2}else if(k==='enabled'){if(typeof val!=='boolean')throw new AppError(400,'SETTING','开关无效');settings.enabled=val}else if(k==='workStart'||k==='workEnd'){if(typeof val!=='string'||!/^([01]\d|2[0-3]):[0-5]\d$/.test(val))throw new AppError(400,'SETTING','工作时段无效');settings[k]=val}else throw new AppError(400,'SETTING','设置字段无效')};if(settings.workStart>=settings.workEnd)throw new AppError(400,'SETTING','结束需晚于开始');data.settings=settings;effective.push(c);
   }else if(c.type==='document'){
    let d=data.documents.find(d=>d.id===c.id);
-   if(v.accepted_version){if(!d)throw new AppError(404,'DOCUMENT','文件不存在');const accepted=str(v.accepted_version,100);if(!d.versions.some(x=>x.id===accepted))throw new AppError(400,'DOCUMENT','版本不存在');d.accepted_version=accepted;effective.push(c);continue;}
-   const library_ref=str(v.library_ref,250);if(!/^libfile_[A-Za-z0-9]+$/.test(library_ref))throw new AppError(400,'LIBRARY_REF','请提供现有Library文件ID（libfile_…），不接受公开URL或本地路径');
-   const version={id:uid(),library_ref,summary:str(v.summary??'',2000),created_at:now};
-   if(!d){d={id:c.id??uid(),project_id:str(v.project_id,100),task_id:v.task_id?str(v.task_id,100):undefined,filename:str(v.filename,300),versions:[],current_version:version.id,accepted_version:null};data.documents.push(d)}
-   if(d.versions.some(x=>x.library_ref===library_ref))continue;d.versions.push(version);d.current_version=version.id;effective.push({...c,id:d.id,values:{...v,version_id:version.id}});
+    if(v.accepted_version!==undefined&&v.accepted_version!==null){if(typeof v.accepted_version!=='string'||!v.accepted_version)throw new AppError(400,'DOCUMENT','未指定要采用的版本');if(!d)throw new AppError(404,'DOCUMENT','文件不存在');const accepted=str(v.accepted_version,100);if(!d.versions.some(x=>x.id===accepted))throw new AppError(400,'DOCUMENT','版本不存在');d.accepted_version=accepted;effective.push(c);continue;}
+    const library_ref=str(v.library_ref,250);if(!/^libfile_[A-Za-z0-9]+$/.test(library_ref))throw new AppError(400,'LIBRARY_REF','请提供现有Library文件ID（libfile_...），不接受公开URL或本地路径');
+    const version={id:uid(),library_ref,summary:str(v.summary??'',2000),created_at:now};
+    if(!d){const documentId=c.id&&c.id.trim()?str(c.id,100):uid();d={id:documentId,project_id:str(v.project_id,100),task_id:v.task_id?str(v.task_id,100):undefined,filename:str(v.filename,300),versions:[],current_version:version.id,accepted_version:null};data.documents.push(d)}
+    // A repeated library reference used to be dropped while the operation still reported success.
+    if(d.versions.some(x=>x.library_ref===library_ref))throw new AppError(409,'DUPLICATE_VERSION','该 Library 文件引用已关联到此成果，未重复添加');d.versions.push(version);d.current_version=version.id;effective.push({...c,id:d.id,values:{...v,version_id:version.id}});
   }else if(c.type==='pending'){
    const q=data.pending.find(q=>q.id===c.id);if(q){q.status=v.status==='resolved'?'resolved':'open';if(v.answer){q.answer=str(v.answer,4000);q.resolved_at=now}effective.push(c)}else{const id=c.id??uid();data.pending.push({id,question:str(v.question,1000),context:str(v.context??'',2000),status:'open'});effective.push({...c,id})}
   }else if(c.type==='restore'){
